@@ -391,6 +391,400 @@ export function ProductForm({ product, categories, sellers, isOwner, onClose, on
         <Field label={tr('اسم المنتج', 'Product name')} className="span2"><input name="name" required maxLength={120} defaultValue={product?.name ?? ''} placeholder={tr('مثال: سماعة بلوتوث RTX Pro', 'e.g. RTX Pro Bluetooth headset')} /></Field>
         <Field label={tr('القسم', 'Category')}>
           <select name="categoryId" required defaultValue={product?.categoryId ?? ''}>
+
+import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import {
+  Bell, CheckCheck, ChevronLeft, CircleDollarSign, Clock3, ImagePlus, KeyRound, LayoutDashboard, LayoutGrid, LogOut,
+  Package, Pencil, Plus, Save, Search, ShoppingBag, Store, Trash2, Truck, Users, Wallet, X,
+} from 'lucide-react'
+import { Eye, EyeOff } from 'lucide-react'
+import { buildTree, categoryPath, countByCategory } from './category-utils'
+import { OrderCard, orderCode, useOrderActions } from './orders'
+import { Empty, Field, Modal, StatusBadge, api, errorText, formValues, imageToDataUrl, useShop } from './shared'
+import type { Category, Dashboard, Order, Product, SessionUser, Zone } from './types'
+import { Hue, LangSwitch, useLang } from './i18n'
+
+type Props = { user: SessionUser; dashboard: Dashboard; categories: Category[]; zones: Zone[]; reload: () => Promise<void>; reloadCatalog: () => Promise<void>; onStore: () => void }
+
+const permissionOptions = [
+  { key: 'manage_products', ar: 'إدارة المنتجات (إضافة وتعديل وحذف)', en: 'Manage products (add, edit, delete)' },
+  { key: 'view_orders', ar: 'عرض طلبات المتجر', en: 'View store orders' },
+  { key: 'manage_orders', ar: 'تحديث حالة الطلبات (قبول / رفض / تسليم)', en: 'Update order status (accept / reject / deliver)' },
+] as const
+
+type Tone = 'teal' | 'sky' | 'amber' | 'lilac' | 'coral' | 'green' | 'blue' | 'purple'
+
+function Metric({ icon, label, value, note, tone }: { icon: ReactNode; label: string; value: string; note?: string; tone: Tone }) {
+  return (
+    <article className="metric">
+      <span className={`metric-icon tone-${tone}`}>{icon}</span>
+      <strong>{value}</strong>
+      <small>{label}</small>
+      {note && <em>{note}</em>}
+    </article>
+  )
+}
+
+const STATUS_COLOR: Record<string, string> = { new: 'var(--hue-amber)', accepted: 'var(--hue-sky)', delivered: 'var(--hue-teal)', rejected: 'var(--hue-coral)' }
+
+/** أعمدة الطلبات لآخر 7 أيام */
+function WeekBars({ orders }: { orders: Order[] }) {
+  const { tr, lang, m } = useLang()
+  const days = useMemo(() => {
+    const fmt = new Intl.DateTimeFormat(lang === 'ar' ? 'ar-EG' : 'en-US', { weekday: 'short' })
+    return Array.from({ length: 7 }, (_, index) => {
+      const day = new Date()
+      day.setHours(0, 0, 0, 0)
+      day.setDate(day.getDate() - (6 - index))
+      const next = new Date(day)
+      next.setDate(next.getDate() + 1)
+      const inDay = orders.filter((order) => {
+        const at = new Date(order.createdAt)
+        return at >= day && at < next
+      })
+      const sales = inDay.filter((order) => order.status !== 'rejected').reduce((sum, order) => sum + order.subtotalCents + order.shippingFeeCents, 0)
+      return { label: fmt.format(day), count: inDay.length, sales }
+    })
+  }, [orders, lang])
+  const max = Math.max(1, ...days.map((day) => day.count))
+  const none = days.every((day) => day.count === 0)
+  return (
+    <div className="bars-wrap">
+      <ul className="bars" role="img" aria-label={tr('الطلبات آخر 7 أيام', 'Orders, last 7 days')}>
+        {days.map((day, index) => (
+          <li key={index} className="bar" style={{ '--h': `${Math.max(day.count ? 10 : 4, (day.count / max) * 100)}%`, '--i': index } as CSSProperties} title={`${day.count} · ${m(day.sales)}`}>
+            <b>{day.count}</b>
+            <i />
+            <span>{day.label}</span>
+          </li>
+        ))}
+      </ul>
+      {none && <p className="bars-empty">{tr('مفيش طلبات الأسبوع ده.', 'No orders this week.')}</p>}
+    </div>
+  )
+}
+
+/** دايرة حالة الطلبات */
+function StatusDonut({ orders }: { orders: Order[] }) {
+  const { tr } = useLang()
+  const list: Array<[string, string]> = [['new', tr('جديد', 'New')], ['accepted', tr('اتقبل', 'Accepted')], ['delivered', tr('اتسلّم', 'Delivered')], ['rejected', tr('اترفض', 'Rejected')]]
+  const total = orders.length
+  const C = 2 * Math.PI * 42
+  let acc = 0
+  const parts = list.map(([key, label]) => {
+    const count = orders.filter((order) => order.status === key).length
+    const len = total ? (count / total) * C : 0
+    const part = { key, label, count, len, off: acc }
+    acc += len
+    return part
+  })
+  return (
+    <div className="donut">
+      <svg viewBox="0 0 100 100" role="img" aria-label={tr('حالة الطلبات', 'Order status')}>
+        <circle cx="50" cy="50" r="42" className="donut-track" />
+        {parts.filter((part) => part.count > 0).map((part) => (
+          <circle key={part.key} cx="50" cy="50" r="42" className="donut-seg" style={{ stroke: STATUS_COLOR[part.key] }} strokeDasharray={`${Math.max(0, part.len - (parts.filter((p) => p.count > 0).length > 1 ? 2.5 : 0))} ${C}`} strokeDashoffset={-part.off} transform="rotate(-90 50 50)" />
+        ))}
+        <text x="50" y="49" className="donut-n">{total}</text>
+        <text x="50" y="62" className="donut-l">{tr('طلب', 'orders')}</text>
+      </svg>
+      <ul className="donut-legend">
+        {parts.map((part) => (
+          <li key={part.key}><i style={{ background: STATUS_COLOR[part.key] }} />{part.label}<b>{part.count}</b></li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+export function DashboardApp({ user, dashboard, categories, zones, reload, reloadCatalog, onStore }: Props) {
+  const { tr, lang } = useLang()
+  const { signOut } = useShop()
+  const isOwner = user.role === 'owner'
+  const perms = new Set(dashboard.permissions)
+  const canOrders = isOwner || perms.has('view_orders')
+  const canManageOrders = isOwner || perms.has('manage_orders')
+  const canProducts = isOwner || perms.has('manage_products')
+
+  const groups = [
+    {
+      title: tr('الرئيسية', 'Main'),
+      items: [
+        { id: 'overview', label: tr('نظرة عامة', 'Overview'), icon: LayoutDashboard, show: true },
+        { id: 'orders', label: tr('الطلبات', 'Orders'), icon: Package, show: canOrders, badge: dashboard.stats.pending },
+        { id: 'products', label: tr('المنتجات', 'Products'), icon: ShoppingBag, show: canProducts },
+      ],
+    },
+    {
+      title: tr('المتجر', 'Store'),
+      items: [
+        { id: 'categories', label: tr('الأقسام', 'Categories'), icon: LayoutGrid, show: isOwner },
+        { id: 'vendors', label: tr('التجار', 'Vendors'), icon: Users, show: isOwner },
+        { id: 'shipping', label: tr('الشحن', 'Shipping'), icon: Truck, show: isOwner },
+        { id: 'wallet', label: tr('العمولات', 'Commissions'), icon: Wallet, show: isOwner },
+        { id: 'taager', label: tr('تاجر', 'Taager'), icon: Truck, show: isOwner },
+      ],
+    },
+    {
+      title: tr('النظام', 'System'),
+      items: [
+        { id: 'notifications', label: tr('الإشعارات', 'Notifications'), icon: Bell, show: isOwner, badge: dashboard.unreadCount },
+        { id: 'account', label: tr('حسابي', 'Account'), icon: KeyRound, show: true },
+      ],
+    },
+  ].map((group) => ({ ...group, items: group.items.filter((item) => item.show) })).filter((group) => group.items.length > 0)
+  const flat = groups.flatMap((group) => group.items)
+  const [page, setPage] = useState('overview')
+  const [search, setSearch] = useState('')
+  const [searchKey, setSearchKey] = useState(0)
+  const current = flat.some((item) => item.id === page) ? page : 'overview'
+  const first = user.name.split(' ')[0]
+  const hour = new Date().getHours()
+  const hello = lang === 'ar' ? (hour < 12 ? 'صباح الخير' : 'مساء الخير') : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!document.hidden) void reload()
+    }, 20_000)
+    return () => clearInterval(timer)
+  }, [reload])
+
+  function runSearch(event: FormEvent) {
+    event.preventDefault()
+    setPage(canOrders ? 'orders' : 'products')
+    setSearchKey((value) => value + 1)
+  }
+
+  return (
+    <div className="dash">
+      <aside className="dash-side">
+        <div className="dash-brand"><span className="logo-mark"><Store /></span><div><strong>RTX SHOP</strong><small>{isOwner ? tr('لوحة المالك', 'Owner console') : tr('لوحة التاجر', 'Vendor console')}</small></div></div>
+        <nav className="dash-nav" aria-label={tr('القائمة', 'Menu')}>
+          {groups.map((group) => (
+            <div key={group.title} className="dash-group">
+              <p>{group.title}</p>
+              {group.items.map((item) => (
+                <button key={item.id} type="button" className={current === item.id ? 'on' : ''} aria-current={current === item.id ? 'page' : undefined} onClick={() => setPage(item.id)}>
+                  <item.icon /><span>{item.label}</span>
+                  {item.badge ? <b>{item.badge}</b> : null}
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
+        <div className="dash-foot">
+          <button type="button" onClick={onStore}><ChevronLeft /> {tr('رجوع للمتجر', 'Back to store')}</button>
+          <button type="button" className="danger" onClick={() => void signOut()}><LogOut /> {tr('خروج', 'Sign out')}</button>
+        </div>
+      </aside>
+      <div className="dash-col">
+        <header className="dash-bar">
+          <form className="dash-search" onSubmit={runSearch} role="search">
+            <Search />
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={tr('دوّر في الطلبات والمنتجات…', 'Search orders and products…')} aria-label={tr('بحث', 'Search')} maxLength={80} />
+            <kbd aria-hidden="true">⏎</kbd>
+          </form>
+          <div className="dash-bar-end">
+            <LangSwitch />
+            {isOwner && (
+              <button type="button" className="dash-bell" onClick={() => setPage('notifications')} aria-label={tr('الإشعارات', 'Notifications')}>
+                <Bell />
+                {dashboard.unreadCount > 0 && <b>{dashboard.unreadCount}</b>}
+              </button>
+            )}
+            <div className="dash-user" title={user.name}>
+              <span className="dash-avatar">{user.name.slice(0, 1)}</span>
+              <div><strong>{first}</strong><small>{isOwner ? tr('صاحب المتجر', 'Owner') : tr('تاجر', 'Vendor')}</small></div>
+            </div>
+          </div>
+        </header>
+        <main className="dash-main">
+          <div className="dash-head">
+            <div>
+              {current === 'overview'
+                ? <h1>{hello}، <Hue c="teal">{first}</Hue></h1>
+                : <h1>{flat.find((item) => item.id === current)?.label}</h1>}
+              <p className="dash-sub">{current === 'overview' ? tr('ده ملخص متجرك النهارده.', 'Here’s your store today.') : tr('RTX SHOP — لوحة التحكم', 'RTX SHOP — control panel')}</p>
+            </div>
+            <button className="btn btn-outline" type="button" onClick={onStore}><Store /> {tr('شوف المتجر', 'View store')}</button>
+          </div>
+          {isOwner && dashboard.weakOwnerPassword && (
+            <div className="notice notice-warn" role="alert">
+              {tr('كلمة سر المالك لسه هي الافتراضية. غيّرها دلوقتي من «حسابي».', 'Your owner password is still the default. Change it now in “Account”.')}
+              <button type="button" className="link" onClick={() => setPage('account')}>{tr('غيّر كلمة السر', 'Change password')}</button>
+            </div>
+          )}
+          <div className="dash-content" key={`${current}:${searchKey}`}>
+            {current === 'overview' && <Overview user={user} dashboard={dashboard} categories={categories} canOrders={canOrders} canProducts={canProducts} go={setPage} />}
+            {current === 'orders' && <OrdersPage orders={dashboard.orders} canManage={canManageOrders} reload={reload} initialQuery={search} />}
+            {current === 'products' && <ProductsPage dashboard={dashboard} categories={categories} isOwner={isOwner} reload={async () => { await reload(); await reloadCatalog() }} initialQuery={search} />}
+            {current === 'categories' && <CategoriesPage categories={categories} products={dashboard.products} reload={async () => { await reload(); await reloadCatalog() }} />}
+            {current === 'vendors' && <VendorsPage dashboard={dashboard} reload={reload} />}
+            {current === 'taager' && <TaagerPage />}
+            {current === 'shipping' && <ShippingPage zones={zones} reload={reloadCatalog} />}
+            {current === 'wallet' && <WalletPage dashboard={dashboard} />}
+            {current === 'notifications' && <NotificationsPage dashboard={dashboard} reload={reload} go={setPage} />}
+            {current === 'account' && <AccountPage user={user} />}
+          </div>
+        </main>
+      </div>
+    </div>
+  )
+}
+
+// ───────────────────────── نظرة عامة ─────────────────────────
+
+export function Overview({ user, dashboard, categories, canOrders, canProducts, go }: { user: SessionUser; dashboard: Dashboard; categories: Category[]; canOrders: boolean; canProducts: boolean; go: (id: string) => void }) {
+  const { tr, m, d } = useLang()
+  const isOwner = user.role === 'owner'
+  const { stats } = dashboard
+  return (
+    <div className="stack-lg">
+      {canOrders ? (
+        <>
+          <div className="dash-split">
+            <section className="panel">
+              <div className="panel-head"><h3>{tr('الطلبات — آخر 7 أيام', 'Orders — last 7 days')}</h3></div>
+              <WeekBars orders={dashboard.orders} />
+            </section>
+            <section className="panel">
+              <div className="panel-head"><h3>{tr('حالة الطلبات', 'Order status')}</h3></div>
+              <StatusDonut orders={dashboard.orders} />
+            </section>
+          </div>
+          <div className="metrics">
+            {isOwner && <Metric tone="teal" icon={<CircleDollarSign />} label={tr('رصيد العمولات', 'Commission balance')} value={m(dashboard.wallet?.balanceCents)} note={tr('من الطلبات المتسلّمة', 'From delivered orders')} />}
+            <Metric tone="sky" icon={<Package />} label={tr('كل الطلبات', 'All orders')} value={String(stats.total)} />
+            <Metric tone="amber" icon={<Clock3 />} label={tr('طلبات جديدة', 'New orders')} value={String(stats.pending)} note={tr('مستنية قرارك', 'Waiting for you')} />
+            <Metric tone="lilac" icon={<Truck />} label={tr('اتسلّمت', 'Delivered')} value={String(stats.delivered)} note={`${tr('مبيعات', 'Sales')} ${m(stats.salesCents)}`} />
+            {!isOwner && <Metric tone="teal" icon={<CircleDollarSign />} label={tr('صافي أرباحك', 'Your net profit')} value={m(stats.salesCents - dashboard.commissionTotalCents)} note={`${tr('بعد عمولة المنصة', 'After platform commission')} ${m(dashboard.commissionTotalCents)}`} />}
+            <Metric tone="coral" icon={<ShoppingBag />} label={tr('المنتجات', 'Products')} value={String(dashboard.products.length)} />
+            {isOwner && <Metric tone="sky" icon={<Users />} label={tr('التجار', 'Vendors')} value={String(dashboard.vendors.length)} />}
+            {isOwner && <Metric tone="amber" icon={<LayoutGrid />} label={tr('الأقسام', 'Categories')} value={String(categories.length)} />}
+          </div>
+          <section className="panel">
+            <div className="panel-head"><h3>{tr('آخر الطلبات', 'Latest orders')}</h3><button className="link" type="button" onClick={() => go('orders')}>{tr('كل الطلبات', 'All orders')} →</button></div>
+            {dashboard.orders.length === 0 ? <Empty text={tr('مفيش طلبات لسه.', 'No orders yet.')} /> : (
+              <ul className="mini-list">
+                {dashboard.orders.slice(0, 6).map((order) => (
+                  <li key={order.id}>
+                    <strong dir="ltr">#{orderCode(order.id)}</strong>
+                    <span>{order.customerName}</span>
+                    <span className="muted">{d(order.createdAt)}</span>
+                    <b>{m(order.subtotalCents + order.shippingFeeCents)}</b>
+                    <StatusBadge status={order.status} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </>
+      ) : (
+        <p className="notice">{tr('عرض الطلبات مش مفعّل لحسابك. اطلب من صاحب المتجر يفعّله.', 'Order access isn’t enabled for your account. Ask the store owner.')}</p>
+      )}
+      <div className="quick">
+        {canProducts && <button type="button" onClick={() => go('products')}><span><Plus /></span><div><strong>{tr('ضيف منتج', 'Add a product')}</strong><small>{tr('صورة وسعر ومخزون', 'Photo, price, stock')}</small></div></button>}
+        {isOwner && <button type="button" onClick={() => go('vendors')}><span><Users /></span><div><strong>{tr('ضيف تاجر', 'Add a vendor')}</strong><small>{tr('حساب لتاجر جديد', 'A new vendor account')}</small></div></button>}
+        {isOwner && <button type="button" onClick={() => go('categories')}><span><LayoutGrid /></span><div><strong>{tr('نظّم الأقسام', 'Organise categories')}</strong><small>{tr('أجهزة، ساعات، سماعات…', 'Devices, watches, audio…')}</small></div></button>}
+      </div>
+    </div>
+  )
+}
+
+
+
+// ───────────────────────── الطلبات ─────────────────────────
+
+export function OrdersPage({ orders, canManage, reload, initialQuery = '' }: { orders: Order[]; canManage: boolean; reload: () => Promise<void>; initialQuery?: string }) {
+  const { tr } = useLang()
+  const { busyId, act } = useOrderActions(reload)
+  const [filter, setFilter] = useState<'all' | Order['status']>('all')
+  const [query, setQuery] = useState(initialQuery)
+  const shown = orders.filter((order) => {
+    if (filter !== 'all' && order.status !== filter) return false
+    const hay = `${orderCode(order.id)} ${order.customerName} ${order.customerPhone} ${order.items.map((item) => item.name).join(' ')}`.toLowerCase()
+    return hay.includes(query.trim().toLowerCase())
+  })
+  const filters: Array<['all' | Order['status'], string]> = [['all', tr('الكل', 'All')], ['new', tr('جديد', 'New')], ['accepted', tr('اتقبل', 'Accepted')], ['delivered', tr('اتسلّم', 'Delivered')], ['rejected', tr('اترفض', 'Rejected')]]
+  return (
+    <div className="stack-lg">
+      <div className="toolbar">
+        <div className="chips">{filters.map(([key, label]) => <button key={key} type="button" className={`chip ${filter === key ? 'on' : ''}`} onClick={() => setFilter(key)}>{label}</button>)}</div>
+        <label className="search small"><Search /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={tr('دوّر باسم العميل أو رقمه أو كود الطلب', 'Search by name, phone or order code')} /></label>
+      </div>
+      {shown.length === 0 ? <Empty text={tr('مفيش طلبات مطابقة.', 'No matching orders.')} /> : (
+        <div className="orders">{shown.map((order) => <OrderCard key={order.id} order={order} mode="staff" canManage={canManage} busy={busyId === order.id} onAction={(id, action) => void act(id, action)} />)}</div>
+      )}
+    </div>
+  )
+}
+
+// ───────────────────────── المنتجات ─────────────────────────
+
+export function ProductForm({ product, categories, sellers, isOwner, onClose, onSaved }: { product: Product | null; categories: Category[]; sellers: Dashboard['sellers']; isOwner: boolean; onClose: () => void; onSaved: () => Promise<void> }) {
+  const { tr } = useLang()
+  const { notify } = useShop()
+  const tree = useMemo(() => buildTree(categories), [categories])
+  const [imageData, setImageData] = useState<string | null>(null)
+  const [clearImage, setClearImage] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const preview = imageData ?? (clearImage ? null : product?.imageUrl ?? null)
+
+  async function pick(file: File | undefined) {
+    if (!file) return
+    try {
+      setImageData(await imageToDataUrl(file))
+      setClearImage(false)
+      setError('')
+    } catch (reason) {
+      setError(errorText(reason))
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const values = formValues(event)
+    const payload: Record<string, unknown> = {
+      name: values.name,
+      categoryId: values.categoryId,
+      price: values.price,
+      oldPrice: values.oldPrice,
+      stock: values.stock,
+      description: values.description,
+      battery: values.battery,
+      warranty: values.warranty,
+      boxContents: values.boxContents,
+      imageUrl: imageData ? '' : values.imageUrl,
+    }
+    if (imageData) payload.imageData = imageData
+    if (clearImage && !imageData && !values.imageUrl) payload.clearImage = true
+    if (isOwner) {
+      payload.vendorId = values.vendorId
+      payload.commissionPercent = values.commissionPercent
+      if (product) payload.active = new FormData(form).get('active') === 'on'
+    }
+    setBusy(true)
+    setError('')
+    try {
+      if (product) await api(`products/${product.id}`, 'PATCH', payload)
+      else await api('products', 'POST', payload)
+      await onSaved()
+      notify(product ? tr('تم حفظ التعديلات', 'Changes saved') : tr('تم إضافة المنتج', 'Product added'))
+      onClose()
+    } catch (reason) {
+      setError(errorText(reason))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal open onClose={onClose} title={product ? tr('تعديل المنتج', 'Edit product') : tr('منتج جديد', 'New product')} size="lg">
+      <form className="form-grid" onSubmit={submit}>
+        <Field label={tr('اسم المنتج', 'Product name')} className="span2"><input name="name" required maxLength={120} defaultValue={product?.name ?? ''} placeholder={tr('مثال: سماعة بلوتوث RTX Pro', 'e.g. RTX Pro Bluetooth headset')} /></Field>
+        <Field label={tr('القسم', 'Category')}>
+          <select name="categoryId" required defaultValue={product?.categoryId ?? ''}>
             <option value="" disabled>{tr('اختار القسم…', 'Choose category…')}</option>
             {tree.map((top) => (
               <optgroup key={top.id} label={`${top.icon} ${top.name}`}>
@@ -875,3 +1269,48 @@ export function AccountPage({ user }: { user: SessionUser }) {
     </div>
   )
 }
+
+type TaagerStatus = {
+  enabled: boolean; keyConfigured: boolean; ordersEnabled: boolean; taagerProducts: number
+  lastSync: { ok: boolean; dryRun: boolean; fetched: number; created: number; updated: number; unchanged: number; deactivated: number; skipped: number; warnings: string[]; error?: string; at: string } | null
+}
+
+export function TaagerPage() {
+  const { tr } = useLang()
+  const { notify } = useShop()
+  const [status, setStatus] = useState<TaagerStatus | null>(null)
+  const [busy, setBusy] = useState(false)
+  const load = () => api<TaagerStatus>('taager').then(setStatus).catch((reason) => notify(errorText(reason)))
+  useEffect(() => { void load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  async function run(action: () => Promise<unknown>, done: string) {
+    setBusy(true)
+    try { await action(); notify(done) } catch (reason) { notify(errorText(reason)) } finally { setBusy(false); await load() }
+  }
+  const last = status?.lastSync
+  return (
+    <section className="panel">
+      <h2>{tr('مزامنة منتجات تاجر', 'Taager catalog sync')}</h2>
+      <p className="muted">{tr('بتحدّث سعر التكلفة والمخزون والصور والاسم للمنتجات اللي جاية من تاجر بس. المنتجات اللي انت عملتها بإيدك عمرها ما بتتلمس. المنتجات الجديدة بتتضاف مخفية لحد ما تختار لها قسم وتفعّلها.', 'Updates cost, stock, images and name for Taager-sourced products only. Products you created by hand are never touched. New products are added hidden until you pick a category and activate them.')}</p>
+      {status && !status.keyConfigured && <p className="muted"><b>{tr('مفتاح تاجر مش متضبط. حطه في Vercel باسم TAAGER_API_KEY.', 'Taager key is not set. Add it in Vercel as TAAGER_API_KEY.')}</b></p>}
+      <p>{tr('منتجات تاجر في المتجر:', 'Taager products in store:')} <b>{status?.taagerProducts ?? '...'}</b></p>
+      <label>
+        <input type="checkbox" checked={Boolean(status?.enabled)} disabled={!status || busy} onChange={(event) => void run(() => api('taager', 'PATCH', { enabled: event.target.checked }), tr('تم الحفظ', 'Saved'))} />
+        {' '}{tr('تشغيل المزامنة', 'Sync enabled')}
+      </label>
+      <div className="row-actions" style={{ display: 'flex', gap: 8, margin: '12px 0', flexWrap: 'wrap' }}>
+        <button type="button" disabled={busy || !status?.keyConfigured} onClick={() => void run(() => api('taager/probe', 'POST', {}), tr('تم اختبار الاتصال (قراءة فقط)', 'Connection tested (read only)'))}>{tr('اختبار الاتصال', 'Test connection')}</button>
+        <button type="button" disabled={busy || !status?.keyConfigured} onClick={() => void run(() => api('taager/sync', 'POST', { dryRun: true }), tr('تمت المحاكاة. مفيش حاجة اتغيرت', 'Dry run done. Nothing changed'))}>{tr('محاكاة (بدون تغيير)', 'Dry run')}</button>
+        <button type="button" disabled={busy || !status?.keyConfigured || !status?.enabled} onClick={() => void run(() => api('taager/sync', 'POST', { dryRun: false }), tr('تمت المزامنة', 'Sync finished'))}>{tr('زامن دلوقتي', 'Sync now')}</button>
+      </div>
+      {last && (
+        <div className="muted">
+          <p>{last.dryRun ? tr('آخر محاكاة', 'Last dry run') : tr('آخر مزامنة', 'Last sync')}: {new Date(last.at).toLocaleString()} {last.ok ? '✓' : '✗'}</p>
+          {last.error && <p>{last.error}</p>}
+          <p>{tr(`اتقرأ ${last.fetched} · جديد ${last.created} · اتحدّث ${last.updated} · زي ما هو ${last.unchanged} · اتخفى ${last.deactivated} · اتخطى ${last.skipped}`, `Fetched ${last.fetched} · new ${last.created} · updated ${last.updated} · unchanged ${last.unchanged} · hidden ${last.deactivated} · skipped ${last.skipped}`)}</p>
+          {last.warnings.slice(0, 5).map((w, i) => <p key={i}>{w}</p>)}
+        </div>
+      )}
+      <p className="muted">{tr('إرسال الطلبات لتاجر:', 'Sending orders to Taager:')} <b>{status?.ordersEnabled ? tr('مفعّل', 'on') : tr('مقفول', 'off')}</b></p>
+    </section>
+  )
+    }
