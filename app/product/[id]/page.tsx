@@ -2,6 +2,9 @@ import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { getCategories, getProductById } from '@/lib/marketplace'
 import { money } from '@/lib/format'
+import '../../landing.css'
+import { ClearIntro } from '@/components/landing/clear-intro'
+import { LogoMark } from '@/components/shop/logo'
 import { SITE_NAME, SITE_URL, clip, productPath } from '@/lib/seo'
 
 export const runtime = 'nodejs'
@@ -60,16 +63,27 @@ export default async function ProductPage({ params }: Params) {
     },
   }
   return (
-    <main style={{ maxWidth: 720, margin: '0 auto', padding: '32px 16px', lineHeight: 1.8 }}>
+    <main className="lp lp-product">
+      <ClearIntro />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ld).replace(/</g, '\\u003c') }} />
-      <p><a href="/">{SITE_NAME}</a>{categoryName ? ` › ${categoryName}` : ''}</p>
-      <h1>{product.name}</h1>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={`/api/products/${product.id}/image`} alt={product.name} width={420} style={{ maxWidth: '100%', height: 'auto', borderRadius: 12 }} />
-      <p><strong>{money(product.priceCents)}</strong> · {product.stock > 0 ? 'متوفر' : 'نفد المخزون'}</p>
-      {product.description ? <p>{product.description}</p> : null}
-      <p>الدفع كاش عند الاستلام وشحن لكل محافظات مصر.</p>
-      <p><a href="/">افتح المتجر واطلب</a></p>
+      <header className="lp-bar">
+        <a href="/" className="lp-brand" aria-label="RTX SHOP"><LogoMark /><span><b>RTX</b> SHOP</span></a>
+        <nav className="lp-bar-actions"><a href="/shop" className="lp-btn lp-btn-solid">شوف المتجر</a></nav>
+      </header>
+      <article className="lp-pdp">
+        <div className="lp-pdp-img">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={`/api/products/${product.id}/image`} alt={product.name} />
+        </div>
+        <div className="lp-pdp-info">
+          <p className="lp-kicker"><a href="/">{SITE_NAME}</a>{categoryName ? ` › ${categoryName}` : ''}</p>
+          <h1>{product.name}</h1>
+          <p className="lp-pdp-price"><b>{money(product.priceCents)}</b> <span>{product.stock > 0 ? 'متوفر' : 'نفد المخزون'}</span></p>
+          {product.description ? <p className="lp-lead">{product.description}</p> : null}
+          <p className="lp-kicker">الدفع كاش عند الاستلام وشحن لكل محافظات مصر.</p>
+          <a href="/shop" className="lp-btn lp-btn-solid lp-btn-lg">افتح المتجر واطلب</a>
+        </div>
+      </article>
     </main>
   )
 }

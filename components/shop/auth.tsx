@@ -263,6 +263,11 @@ export function WelcomeAuthScreen() {
   const [mood, setMood] = useState<Mood>('idle')
   const [swinging, setSwinging] = useState(false)
 
+  // الرابط /shop#signup (من صفحة العرض) بيفتح شاشة إنشاء الحساب
+  useEffect(() => {
+    if (window.location.hash === '#signup') setMode('up')
+  }, [])
+
   const toggle = () => {
     setLit((value) => !value)
     setSwinging(true)
