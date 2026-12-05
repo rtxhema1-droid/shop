@@ -87,7 +87,8 @@ export function Landing({ categories, products }: { categories: LandingCategory[
           <span><b>RTX</b> SHOP</span>
         </Link>
         <nav className="lp-bar-actions">
-          <Link href={SHOP_HREF} className="lp-btn lp-btn-ghost">دخول</Link>
+          <Link href={SHOP_HREF} className="lp-btn lp-btn-ghost">تسجيل</Link>
+          <Link href={`${SHOP_HREF}#signup`} className="lp-btn lp-btn-ghost">إنشاء حساب</Link>
           <Link href={SHOP_HREF} className="lp-btn lp-btn-solid">شوف المتجر <ArrowLeft aria-hidden="true" /></Link>
         </nav>
       </header>
