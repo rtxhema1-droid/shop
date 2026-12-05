@@ -322,20 +322,28 @@ async function init() {
     state.main = makeDb(clientExec(pool))
     const client = await pool.connect()
     try {
-      // Fail fast instead of waiting forever for the init lock or for a table lock held by someone else.
-      await client.query("SET lock_timeout = '10s'")
-      await client.query('SELECT pg_advisory_lock(7274001)')
-      await client.query(SCHEMA)
-      await runColumnMigrations({
-        hasColumn: async (table, column) => {
-          const result = await client.query('SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2', [table, column])
-          return (result.rowCount ?? 0) > 0
-        },
-        exec: async (sql) => { await client.query(sql) },
-      })
-      await seed(makeDb(clientExec(client)))
+      // Everything runs in one transaction, so the lock below is released by COMMIT/ROLLBACK (or by the
+      // connection dropping) and can never outlive the request on a pooled connection.
+      await client.query('BEGIN')
+      try {
+        // Fail fast instead of waiting forever for the init lock or for a table lock held by someone else.
+        await client.query("SET LOCAL lock_timeout = '8s'")
+        await client.query('SELECT pg_advisory_xact_lock(7274001)')
+        await client.query(SCHEMA)
+        await runColumnMigrations({
+          hasColumn: async (table, column) => {
+            const result = await client.query('SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2', [table, column])
+            return (result.rowCount ?? 0) > 0
+          },
+          exec: async (sql) => { await client.query(sql) },
+        })
+        await seed(makeDb(clientExec(client)))
+        await client.query('COMMIT')
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => undefined)
+        throw error
+      }
     } finally {
-      await client.query('SELECT pg_advisory_unlock(7274001)').catch(() => undefined)
       client.release()
     }
     return
