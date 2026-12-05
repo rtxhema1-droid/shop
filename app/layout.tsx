@@ -7,6 +7,7 @@ import './rtx-nova.css'
 import './rtx-zenin.css'
 import { IconDefs } from '@/components/rtx3d/icon-defs'
 import { LangProvider } from '@/components/shop/i18n'
+import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL } from '@/lib/seo'
 
 const cairo = Cairo({ subsets: ['arabic', 'latin'], display: 'swap', variable: '--font-cairo' })
 // خط العناوين: Instrument Serif للإنجليزي + El Messiri للعربي (بيتبدّلوا لوحدهم حسب الحرف)
@@ -14,18 +15,24 @@ const serif = Instrument_Serif({ subsets: ['latin'], weight: '400', style: ['nor
 const messiri = El_Messiri({ subsets: ['arabic', 'latin'], weight: ['500', '700'], display: 'swap', variable: '--font-messiri' })
 
 export const metadata: Metadata = {
-  title: 'RTX SHOP | كاش عند الاستلام',
-  description: 'RTX SHOP — متجر إلكتروني مصري. كاش عند الاستلام وشحن لكل محافظات مصر. / Egyptian online store: cash on delivery, shipping to every governorate.',
-  applicationName: 'RTX SHOP',
+  metadataBase: new URL(SITE_URL),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME,
+  keywords: ['RTX SHOP', 'متجر إلكتروني مصر', 'كاش عند الاستلام', 'شحن لكل محافظات مصر', 'إلكترونيات', 'أدوات وعدد'],
+  alternates: { canonical: '/' },
+  robots: { index: true, follow: true },
   icons: { icon: '/icon.svg' },
   openGraph: {
-    title: 'RTX SHOP',
-    description: 'كاش عند الاستلام وشحن لكل محافظات مصر · Cash on delivery across Egypt',
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    url: '/',
     locale: 'ar_EG',
     alternateLocale: ['en_US'],
     type: 'website',
-    siteName: 'RTX SHOP',
+    siteName: SITE_NAME,
   },
+  twitter: { card: 'summary', title: SITE_TITLE, description: SITE_DESCRIPTION },
 }
 
 export const viewport: Viewport = {
