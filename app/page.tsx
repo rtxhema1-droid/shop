@@ -1,32 +1,32 @@
-import { ShopApp } from '@/components/shop/shop-app'
+import type { Metadata } from 'next'
+import { Landing } from '@/components/landing/landing'
 import { DbNotConfiguredError } from '@/lib/db'
-import { getCatalog, getDashboard } from '@/lib/marketplace'
+import { getCategories, getPublicProducts } from '@/lib/marketplace'
 import { getCurrentUser } from '@/lib/store'
+import ShopPage from './shop/page'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
+export const metadata: Metadata = { alternates: { canonical: '/' } }
+
+type Category = { id: string; name: string; parentId: string | null }
+type Item = { id: string; name: string; priceCents: number; oldPriceCents: number | null; stock: number; categoryId: string | null; imageUrl: string | null }
+
 export default async function HomePage() {
   try {
-    const user = await getCurrentUser()
-    // الزائر بيشوف بوابة الدخول بس، فمفيش داعي نبعتله بيانات المتجر
-    const emptyCatalog = { categories: [], products: [], zones: [] }
-    const [catalog, dashboard] = await Promise.all([user ? getCatalog() : Promise.resolve(emptyCatalog), user ? getDashboard(user) : Promise.resolve(null)])
-    return <ShopApp user={user} catalog={JSON.parse(JSON.stringify(catalog))} initialDashboard={dashboard ? JSON.parse(JSON.stringify(dashboard)) : null} />
+    // اللي مسجّل دخول (مالك / تاجر / عميل) بيدخل المتجر زي الأول
+    if (await getCurrentUser()) return ShopPage()
+    const [categories, products] = await Promise.all([getCategories() as Promise<Category[]>, getPublicProducts() as Promise<Item[]>])
+    const data = JSON.parse(
+      JSON.stringify({
+        categories: categories.map((c) => ({ id: c.id, name: c.name, parentId: c.parentId })),
+        products: products.map((p) => ({ id: p.id, name: p.name, priceCents: Number(p.priceCents), oldPriceCents: p.oldPriceCents == null ? null : Number(p.oldPriceCents), stock: Number(p.stock), categoryId: p.categoryId, imageUrl: p.imageUrl })),
+      }),
+    )
+    return <Landing categories={data.categories} products={data.products} />
   } catch (error) {
-    if (error instanceof DbNotConfiguredError) {
-      return (
-        <main className="setup-notice">
-          <h1>RTX SHOP — فاضل خطوة واحدة</h1>
-          <p>قاعدة البيانات لسه متوصلتش بالموقع.</p>
-          <ol>
-            <li>افتح مشروعك في Vercel ← <b>Storage</b> ← اعمل <b>Postgres (Neon)</b> وارفطه بالمشروع.</li>
-            <li>اتأكد إن متغير <code>DATABASE_URL</code> اتضاف تلقائي في Environment Variables.</li>
-            <li>اعمل <b>Redeploy</b> وخلاص — الجداول والأقسام وحساب المالك بيتعملوا لوحدهم.</li>
-          </ol>
-        </main>
-      )
-    }
+    if (error instanceof DbNotConfiguredError) return ShopPage()
     throw error
   }
 }
