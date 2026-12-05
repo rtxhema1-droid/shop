@@ -51,7 +51,7 @@ export function LogoIntro({ onDone }: { onDone: () => void }) {
   return (
     <div className={`zi ${phase === 'fly' ? 'fly' : ''}`} role="presentation" onClick={() => setPhase('fly')}>
       <div className="zi-logo" ref={box}>
-        <Logo />
+        <Logo classic />
       </div>
     </div>
   )
