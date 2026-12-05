@@ -161,6 +161,23 @@ export async function updateVendorPermissions(vendorId: string, input: Json) {
   return getVendorPermissions(vendorId)
 }
 
+/**
+ * حذف حساب تاجر. القواعد:
+ * - لو التاجر ليه طلبات (أي حالة): مرفوض، لأن الطلبات محتاجة تفضل محفوظة (سجل المبيعات والمحفظة).
+ * - لو مفيش طلبات: بيتحذف الحساب وجلساته وصلاحياته ومنتجاته (ومعاها تقييماتها وربط Taager).
+ */
+export async function deleteVendor(vendorId: string) {
+  await tx(async (db) => {
+    const vendor = await db.get<{ id: string }>(`SELECT id FROM users WHERE id = ? AND role = 'vendor'`, [vendorId])
+    if (!vendor) throw new ApiError(404, 'التاجر مش موجود')
+    const orders = await db.get<{ total: number }>('SELECT COUNT(*) AS total FROM orders WHERE vendor_id = ?', [vendorId])
+    if (Number(orders?.total ?? 0) > 0) throw new ApiError(409, 'التاجر ده ليه طلبات قبل كده، ومينفعش نحذفه علشان سجل الطلبات يفضل محفوظ. اقفل صلاحياته بدل الحذف.')
+    await db.run('DELETE FROM taager_links WHERE product_id IN (SELECT id FROM products WHERE vendor_id = ?)', [vendorId])
+    await db.run('DELETE FROM products WHERE vendor_id = ?', [vendorId])
+    await db.run('DELETE FROM users WHERE id = ?', [vendorId])
+  })
+}
+
 // ───────────────────────── الأقسام ─────────────────────────
 
 export async function getCategories() {

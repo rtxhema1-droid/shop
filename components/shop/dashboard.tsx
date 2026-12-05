@@ -689,6 +689,22 @@ export function VendorsPage({ dashboard, reload }: { dashboard: Dashboard; reloa
     }
   }
 
+  async function removeVendor(vendor: Dashboard['vendors'][number]) {
+    const count = dashboard.products.filter((product) => product.vendorId === vendor.id).length
+    const ok = window.confirm(tr(
+      `تحذف حساب التاجر «${vendor.storeName}» نهائياً؟ هيتحذف الحساب و${count} منتج بتاعه. لو ليه طلبات قبل كده الحذف هيترفض. مش هينفع ترجع فيه.`,
+      `Delete vendor “${vendor.storeName}” permanently? The account and its ${count} product(s) will be removed. Deletion is refused if the vendor has past orders. This can’t be undone.`,
+    ))
+    if (!ok) return
+    try {
+      await api(`vendors/${vendor.id}`, 'DELETE')
+      await reload()
+      notify(tr('تم حذف حساب التاجر', 'Vendor account deleted'))
+    } catch (reason) {
+      notify(errorText(reason))
+    }
+  }
+
   return (
     <div className="stack-lg">
       <div className="toolbar">
@@ -706,6 +722,7 @@ export function VendorsPage({ dashboard, reload }: { dashboard: Dashboard; reloa
                   {permissionOptions.map(({ key, ar, en }) => <label key={key} className="check"><input type="checkbox" name="permissions" value={key} defaultChecked={vendor.permissions.includes(key)} /> {tr(ar, en)}</label>)}
                 </div>
                 <button className="btn btn-outline btn-sm" type="submit"><Save /> {tr('حفظ الصلاحيات', 'Save permissions')}</button>
+                <button className="btn btn-ghost btn-sm danger" type="button" onClick={() => void removeVendor(vendor)}><Trash2 /> {tr('حذف التاجر', 'Delete vendor')}</button>
               </form>
             </article>
           ))}

@@ -18,6 +18,7 @@ import {
   createProduct,
   createVendor,
   deleteCategory,
+  deleteVendor,
   getCatalog,
   getDashboard,
   getProductImage,
@@ -271,6 +272,11 @@ async function handleDelete(request: NextRequest, path: string[]) {
   if (resource === 'products' && id) {
     const current = requireRole(user, ['owner', 'vendor'])
     await archiveProduct(current, id)
+    return json({ deleted: true })
+  }
+  if (resource === 'vendors' && id && !sub) {
+    requireRole(user, ['owner'])
+    await deleteVendor(id)
     return json({ deleted: true })
   }
   if (resource === 'categories' && id) {

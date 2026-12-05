@@ -566,7 +566,7 @@ const PAGE = 24
 // ───────────────────────── لوحات العرض (Showcase) ─────────────────────────
 
 const SHOWCASE: { key: string; title: [string, string]; match: RegExp; cls: string; icon: typeof Sparkles }[] = [
-  { key: 'main', title: ['عرض 3D', '3D view'], match: /(جوردن|jordan|حذاء|كوتش|بلايستيشن|ps5|playstation)/i, cls: 'sc-main', icon: Sparkles },
+  { key: 'main', title: ['مختارات', 'Featured'], match: /(جوردن|jordan|حذاء|كوتش|بلايستيشن|ps5|playstation)/i, cls: 'sc-main', icon: Sparkles },
   { key: 'gpu', title: ['تك', 'Tech'], match: /(rtx|gpu|كرت|geforce|معالج|لاب|كمبيوتر)/i, cls: 'sc-gpu', icon: Cpu },
   { key: 'toys', title: ['ألعاب', 'Toys'], match: /(ألعاب|العاب|toy|figure|تمثال|مجسم|gundam|أكشن)/i, cls: 'sc-toys', icon: Gamepad2 },
   { key: 'gear', title: ['جير', 'Gear'], match: /(سماع|headset|headphone|نظارات|vr|ar |جيمنج|ماوس|كيبورد)/i, cls: 'sc-gear', icon: Headphones },
@@ -599,9 +599,8 @@ function Showcase({ products, categories, onOpen, onAdd, onSelect, onShop }: { p
           const lead = panel.items[0]
           return (
             <HoloCard key={panel.key} className={`sc-panel ${panel.cls}`} strength={5}>
-              <header className="sc-tab"><Icon aria-hidden="true" /><span>{tr(panel.title[0], panel.title[1])}</span></header>
+              {panel.key !== 'main' && <header className="sc-tab"><Icon aria-hidden="true" /><span>{tr(panel.title[0], panel.title[1])}</span></header>}
               <div className="sc-media">
-                <HoloPodium />
                 {panel.items.map((product) => (
                   <button key={product.id} type="button" className="sc-item" onClick={() => onOpen(product)} aria-label={`${product.name} — ${m(product.priceCents)}`}>
                     <ProductImage src={product.imageUrl} alt={product.name} sizes="(max-width: 1000px) 45vw, 260px" />
