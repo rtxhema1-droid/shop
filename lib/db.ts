@@ -228,6 +228,21 @@ CREATE TABLE IF NOT EXISTS notifications (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at);
+CREATE TABLE IF NOT EXISTS taager_sync_log (
+  id TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  dry_run INTEGER NOT NULL DEFAULT 0,
+  ok INTEGER NOT NULL DEFAULT 0,
+  summary TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS taager_orders (
+  order_id TEXT PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+  taager_order_id TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  last_error TEXT,
+  submitted_at TEXT,
+  updated_at TEXT NOT NULL
+);
 `
 
 // ───────── بيانات أولية (بتتحط مرة واحدة بس) ─────────

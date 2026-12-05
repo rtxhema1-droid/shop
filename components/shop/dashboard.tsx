@@ -130,6 +130,7 @@ export function DashboardApp({ user, dashboard, categories, zones, reload, reloa
         { id: 'vendors', label: tr('التجار', 'Vendors'), icon: Users, show: isOwner },
         { id: 'shipping', label: tr('الشحن', 'Shipping'), icon: Truck, show: isOwner },
         { id: 'wallet', label: tr('العمولات', 'Commissions'), icon: Wallet, show: isOwner },
+        { id: 'taager', label: tr('تاجر', 'Taager'), icon: Truck, show: isOwner },
       ],
     },
     {
@@ -227,6 +228,7 @@ export function DashboardApp({ user, dashboard, categories, zones, reload, reloa
             {current === 'products' && <ProductsPage dashboard={dashboard} categories={categories} isOwner={isOwner} reload={async () => { await reload(); await reloadCatalog() }} initialQuery={search} />}
             {current === 'categories' && <CategoriesPage categories={categories} products={dashboard.products} reload={async () => { await reload(); await reloadCatalog() }} />}
             {current === 'vendors' && <VendorsPage dashboard={dashboard} reload={reload} />}
+            {current === 'taager' && <TaagerPage />}
             {current === 'shipping' && <ShippingPage zones={zones} reload={reloadCatalog} />}
             {current === 'wallet' && <WalletPage dashboard={dashboard} />}
             {current === 'notifications' && <NotificationsPage dashboard={dashboard} reload={reload} go={setPage} />}
@@ -873,5 +875,50 @@ export function AccountPage({ user }: { user: SessionUser }) {
         </form>
       </section>
     </div>
+  )
+}
+
+type TaagerStatus = {
+  enabled: boolean; keyConfigured: boolean; ordersEnabled: boolean; taagerProducts: number
+  lastSync: { ok: boolean; dryRun: boolean; fetched: number; created: number; updated: number; unchanged: number; deactivated: number; skipped: number; warnings: string[]; error?: string; at: string } | null
+}
+
+export function TaagerPage() {
+  const { tr } = useLang()
+  const { notify } = useShop()
+  const [status, setStatus] = useState<TaagerStatus | null>(null)
+  const [busy, setBusy] = useState(false)
+  const load = () => api<TaagerStatus>('taager').then(setStatus).catch((reason) => notify(errorText(reason)))
+  useEffect(() => { void load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  async function run(action: () => Promise<unknown>, done: string) {
+    setBusy(true)
+    try { await action(); notify(done) } catch (reason) { notify(errorText(reason)) } finally { setBusy(false); await load() }
+  }
+  const last = status?.lastSync
+  return (
+    <section className="panel">
+      <h2>{tr('مزامنة منتجات تاجر', 'Taager catalog sync')}</h2>
+      <p className="muted">{tr('بتحدّث سعر التكلفة والمخزون والصور والاسم للمنتجات اللي جاية من تاجر بس. المنتجات اللي انت عملتها بإيدك عمرها ما بتتلمس. المنتجات الجديدة بتتضاف مخفية لحد ما تختار لها قسم وتفعّلها.', 'Updates cost, stock, images and name for Taager-sourced products only. Products you created by hand are never touched. New products are added hidden until you pick a category and activate them.')}</p>
+      {status && !status.keyConfigured && <p className="muted"><b>{tr('مفتاح تاجر مش متضبط. حطه في Vercel باسم TAAGER_API_KEY.', 'Taager key is not set. Add it in Vercel as TAAGER_API_KEY.')}</b></p>}
+      <p>{tr('منتجات تاجر في المتجر:', 'Taager products in store:')} <b>{status?.taagerProducts ?? '...'}</b></p>
+      <label>
+        <input type="checkbox" checked={Boolean(status?.enabled)} disabled={!status || busy} onChange={(event) => void run(() => api('taager', 'PATCH', { enabled: event.target.checked }), tr('تم الحفظ', 'Saved'))} />
+        {' '}{tr('تشغيل المزامنة', 'Sync enabled')}
+      </label>
+      <div className="row-actions" style={{ display: 'flex', gap: 8, margin: '12px 0', flexWrap: 'wrap' }}>
+        <button type="button" disabled={busy || !status?.keyConfigured} onClick={() => void run(() => api('taager/probe', 'POST', {}), tr('تم اختبار الاتصال (قراءة فقط)', 'Connection tested (read only)'))}>{tr('اختبار الاتصال', 'Test connection')}</button>
+        <button type="button" disabled={busy || !status?.keyConfigured} onClick={() => void run(() => api('taager/sync', 'POST', { dryRun: true }), tr('تمت المحاكاة. مفيش حاجة اتغيرت', 'Dry run done. Nothing changed'))}>{tr('محاكاة (بدون تغيير)', 'Dry run')}</button>
+        <button type="button" disabled={busy || !status?.keyConfigured || !status?.enabled} onClick={() => void run(() => api('taager/sync', 'POST', { dryRun: false }), tr('تمت المزامنة', 'Sync finished'))}>{tr('زامن دلوقتي', 'Sync now')}</button>
+      </div>
+      {last && (
+        <div className="muted">
+          <p>{last.dryRun ? tr('آخر محاكاة', 'Last dry run') : tr('آخر مزامنة', 'Last sync')}: {new Date(last.at).toLocaleString()} {last.ok ? '✓' : '✗'}</p>
+          {last.error && <p>{last.error}</p>}
+          <p>{tr(`اتقرأ ${last.fetched} · جديد ${last.created} · اتحدّث ${last.updated} · زي ما هو ${last.unchanged} · اتخفى ${last.deactivated} · اتخطى ${last.skipped}`, `Fetched ${last.fetched} · new ${last.created} · updated ${last.updated} · unchanged ${last.unchanged} · hidden ${last.deactivated} · skipped ${last.skipped}`)}</p>
+          {last.warnings.slice(0, 5).map((w, i) => <p key={i}>{w}</p>)}
+        </div>
+      )}
+      <p className="muted">{tr('إرسال الطلبات لتاجر:', 'Sending orders to Taager:')} <b>{status?.ordersEnabled ? tr('مفعّل', 'on') : tr('مقفول', 'off')}</b></p>
+    </section>
   )
 }

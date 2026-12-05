@@ -38,6 +38,8 @@ import {
 import { deleteReview, saveReview } from '@/lib/reviews'
 import { getAdminSettings, updateSettings } from '@/lib/settings'
 import { requirePassword } from '@/lib/validate'
+import { getTaagerStatus, probeTaager, setTaagerEnabled, syncTaagerCatalog } from '@/lib/taager'
+import { submitOrderToTaager } from '@/lib/taager-orders'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -113,6 +115,10 @@ async function handleGet(request: NextRequest, path: string[]) {
     requireRole(user, ['owner'])
     return json(await getAdminSettings())
   }
+  if (resource === 'taager') {
+    requireRole(user, ['owner'])
+    return json(await getTaagerStatus())
+  }
   if (resource === 'dashboard') {
     const current = requireRole(user, ['owner', 'vendor', 'user'])
     return json({ user: current, dashboard: await getDashboard(current) })
@@ -143,6 +149,18 @@ async function handlePost(request: NextRequest, path: string[]) {
   }
 
   const user = await getCurrentUser()
+  if (resource === 'taager' && id === 'sync') {
+    requireRole(user, ['owner'])
+    return json(await syncTaagerCatalog({ dryRun: body.dryRun !== false }))
+  }
+  if (resource === 'taager' && id === 'probe') {
+    requireRole(user, ['owner'])
+    return json(await probeTaager())
+  }
+  if (resource === 'taager' && id === 'orders' && sub) {
+    requireRole(user, ['owner'])
+    return json(await submitOrderToTaager(sub, { dryRun: body.dryRun !== false }))
+  }
   if (resource === 'account' && id === 'password') {
     const current = requireRole(user, ['owner', 'vendor', 'user'])
     await changePassword(current, body.currentPassword, body.newPassword)
@@ -225,6 +243,10 @@ async function handlePatch(request: NextRequest, path: string[]) {
     requireRole(user, ['owner'])
     await updateZoneFee(id, body)
     return json({ updated: true })
+  }
+  if (resource === 'taager') {
+    requireRole(user, ['owner'])
+    return json(await setTaagerEnabled(body.enabled))
   }
   if (resource === 'settings') {
     requireRole(user, ['owner'])
