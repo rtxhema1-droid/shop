@@ -82,13 +82,19 @@ function createPool(url: string) {
   const local = ['localhost', '127.0.0.1'].includes(parsed.hostname)
   parsed.searchParams.delete('sslmode')
   parsed.searchParams.delete('supa')
-  return new pg.Pool({
+  const pool = new pg.Pool({
     connectionString: parsed.toString(),
     ssl: local ? undefined : { rejectUnauthorized: true, ca: process.env.DATABASE_CA_CERT?.replace(/\\n/g, '\n') || undefined },
     max: Number(process.env.PG_POOL_MAX || 3),
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 10_000,
+    // Client-side cap: a stuck query returns an error instead of hanging until Vercel kills the function.
+    query_timeout: Number(process.env.PG_QUERY_TIMEOUT_MS || 20_000),
   })
+  // Server-side cap too. Sent as a normal query (not a startup option) so it also works through a pooler.
+  pool.on('connect', (client) => { client.query(`SET statement_timeout = ${Number(process.env.PG_STATEMENT_TIMEOUT_MS || 15_000)}`).catch(() => undefined) })
+  pool.on('error', () => undefined)
+  return pool
 }
 
 function createSqlite(): SqliteDb {
@@ -228,6 +234,12 @@ CREATE TABLE IF NOT EXISTS notifications (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at);
+CREATE TABLE IF NOT EXISTS taager_links (
+  product_id TEXT PRIMARY KEY,
+  taager_id TEXT NOT NULL UNIQUE,
+  taager_cost_cents BIGINT,
+  synced_at TEXT
+);
 CREATE TABLE IF NOT EXISTS taager_sync_log (
   id TEXT PRIMARY KEY,
   created_at TEXT NOT NULL,
@@ -236,7 +248,7 @@ CREATE TABLE IF NOT EXISTS taager_sync_log (
   summary TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS taager_orders (
-  order_id TEXT PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+  order_id TEXT PRIMARY KEY,
   taager_order_id TEXT,
   status TEXT NOT NULL DEFAULT 'pending',
   last_error TEXT,
@@ -310,6 +322,8 @@ async function init() {
     state.main = makeDb(clientExec(pool))
     const client = await pool.connect()
     try {
+      // Fail fast instead of waiting forever for the init lock or for a table lock held by someone else.
+      await client.query("SET lock_timeout = '10s'")
       await client.query('SELECT pg_advisory_lock(7274001)')
       await client.query(SCHEMA)
       await runColumnMigrations({

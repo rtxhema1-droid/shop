@@ -1,6 +1,6 @@
 import { getDb, nowIso } from '@/lib/db'
 import { ApiError } from '@/lib/errors'
-import { taagerConfigured, taagerHttpPostImpl } from '@/lib/taager'
+import { isMissingTaagerTable, taagerConfigured, taagerHttpPostImpl } from '@/lib/taager'
 
 /**
  * Taager order submission (Phase 2). OFF by default.
@@ -21,10 +21,11 @@ export async function buildTaagerOrderPayload(orderId: string) {
   const db = await getDb()
   const order = await db.get<OrderRow>('SELECT id, customer_name, customer_phone, delivery_address, notes, zone_name, subtotal_cents, shipping_fee_cents, status FROM orders WHERE id = ?', [orderId])
   if (!order) throw new ApiError(404, 'الطلب مش موجود')
-  const items = await db.all<ItemRow>(
-    `SELECT oi.product_id, oi.quantity, oi.unit_price_cents, p.taager_id, p.source FROM order_items oi JOIN products p ON p.id = oi.product_id WHERE oi.order_id = ?`,
+  let items: ItemRow[]
+  try { items = await db.all<ItemRow>(
+    `SELECT oi.product_id, oi.quantity, oi.unit_price_cents, l.taager_id, CASE WHEN l.product_id IS NULL THEN NULL ELSE 'taager' END AS source FROM order_items oi LEFT JOIN taager_links l ON l.product_id = oi.product_id WHERE oi.order_id = ?`,
     [orderId],
-  )
+  ) } catch (error) { if (isMissingTaagerTable(error)) throw new ApiError(409, 'جداول تاجر لسه ما اتجهزتش.'); throw error }
   if (items.length === 0) throw new ApiError(409, 'الطلب مفيهوش منتجات')
   if (items.some((item) => item.source !== 'taager' || !item.taagerId)) throw new ApiError(409, 'الطلب فيه منتجات مش من تاجر. مبيتبعتش لتاجر.')
   const egp = (cents: number) => Math.round(Number(cents) / 100)
@@ -54,7 +55,8 @@ export async function submitOrderToTaager(orderId: string, options: { dryRun?: b
   if (!taagerOrdersEnabled()) throw new ApiError(409, 'إرسال الطلبات لتاجر مقفول (TAAGER_ORDERS_ENABLED).')
   if (!taagerConfigured()) throw new ApiError(400, 'TAAGER_API_KEY مش متضبط')
   const db = await getDb()
-  const prior = await db.get<{ taagerOrderId: string | null; status: string }>('SELECT taager_order_id, status FROM taager_orders WHERE order_id = ?', [orderId])
+  let prior: { taagerOrderId: string | null; status: string } | undefined
+  try { prior = await db.get<{ taagerOrderId: string | null; status: string }>('SELECT taager_order_id, status FROM taager_orders WHERE order_id = ?', [orderId]) } catch (error) { if (isMissingTaagerTable(error)) throw new ApiError(409, 'جداول تاجر لسه ما اتجهزتش.'); throw error }
   if (prior?.taagerOrderId) throw new ApiError(409, 'الطلب ده اتبعت لتاجر قبل كده')
   // Reserve the row first so a double click cannot send twice.
   const reserved = await db.run(

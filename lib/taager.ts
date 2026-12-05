@@ -5,7 +5,8 @@ import { ApiError } from '@/lib/errors'
  * Taager catalog sync (Phase 1).
  *
  * Safety rules:
- *  - Only rows with products.source = 'taager' are ever updated. Hand-made products (source IS NULL) are never touched.
+ *  - Only products listed in taager_links are ever updated. Hand-made products have no link row and are never touched.
+ *  - The link lives in its own table (created by scripts/migrate-taager.mjs). The products table is never altered. If the table is missing the feature stays off.
  *  - Nothing runs unless the owner switched the integration ON and TAAGER_API_KEY is set (server env only, never stored in the DB).
  *  - Taager's API is undocumented. Auth and response shape are handled defensively: on any surprise we log and change nothing.
  *  - New Taager products are created HIDDEN (active = 0) so the owner sets the selling price and publishes them.
@@ -19,6 +20,13 @@ const PAGE_SIZE = 50
 const MAX_PRODUCTS = 1000
 /** Taager only exposes "available or not". When available and local stock is 0 we show this many in stock. */
 const AVAILABLE_STOCK = Number(process.env.TAAGER_AVAILABLE_STOCK || 10)
+
+/** True when an error means the taager_* tables were not created yet. */
+export function isMissingTaagerTable(error: unknown) {
+  const e = error as { code?: string; message?: string } | null
+  return Boolean(e && (e.code === '42P01' || /taager_(links|orders|sync_log)/.test(String(e.message)) && /does not exist|no such table/i.test(String(e.message))))
+}
+const SCHEMA_MISSING = 'جداول تاجر لسه ما اتجهزتش. شغّل scripts/migrate-taager.mjs الأول. المزامنة فاضلة مقفولة.'
 
 export type TaagerProduct = {
   taagerId: string
@@ -154,11 +162,14 @@ export async function getTaagerStatus() {
   const db = await getDb()
   const rows = await db.all<{ key: string; value: string }>('SELECT key, value FROM meta WHERE key IN (?, ?)', [KEY_ENABLED, KEY_LAST])
   const by = new Map(rows.map((r) => [r.key, r.value]))
-  const count = await db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM products WHERE source = 'taager'`)
+  let count: { n: number } | undefined
+  let schemaReady = true
+  try { count = await db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM taager_links`) } catch (error) { if (!isMissingTaagerTable(error)) throw error; schemaReady = false }
   let last: SyncReport | null = null
   try { last = by.get(KEY_LAST) ? (JSON.parse(by.get(KEY_LAST) as string) as SyncReport) : null } catch { last = null }
   return {
-    enabled: by.get(KEY_ENABLED) === '1',
+    schemaReady,
+    enabled: schemaReady && by.get(KEY_ENABLED) === '1',
     keyConfigured: taagerConfigured(),
     ordersEnabled: process.env.TAAGER_ORDERS_ENABLED === 'true',
     taagerProducts: Number(count?.n ?? 0),
@@ -169,13 +180,16 @@ export async function getTaagerStatus() {
 export async function setTaagerEnabled(enabled: unknown) {
   const db = await getDb()
   if (typeof enabled !== 'boolean') throw new ApiError(400, 'القيمة مش صحيحة')
+  if (enabled && !(await getTaagerStatus()).schemaReady) throw new ApiError(409, SCHEMA_MISSING)
   await db.run('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [KEY_ENABLED, enabled ? '1' : '0'])
   return getTaagerStatus()
 }
 
 async function saveReport(db: Db, report: SyncReport) {
   await db.run('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [KEY_LAST, JSON.stringify(report)])
-  await db.run('INSERT INTO taager_sync_log (id, created_at, dry_run, ok, summary) VALUES (?, ?, ?, ?, ?)', [makeId(), report.at, report.dryRun ? 1 : 0, report.ok ? 1 : 0, JSON.stringify({ ...report, warnings: report.warnings.slice(0, 20) })])
+  try {
+    await db.run('INSERT INTO taager_sync_log (id, created_at, dry_run, ok, summary) VALUES (?, ?, ?, ?, ?)', [makeId(), report.at, report.dryRun ? 1 : 0, report.ok ? 1 : 0, JSON.stringify({ ...report, warnings: report.warnings.slice(0, 20) })])
+  } catch (error) { if (!isMissingTaagerTable(error)) throw error }
 }
 
 /**
@@ -186,6 +200,7 @@ export async function syncTaagerCatalog(options: { dryRun: boolean }): Promise<S
   const db = await getDb()
   const report: SyncReport = { ok: false, dryRun: options.dryRun, fetched: 0, created: 0, updated: 0, unchanged: 0, deactivated: 0, skipped: 0, warnings: [], at: nowIso() }
   const status = await getTaagerStatus()
+  if (!status.schemaReady) throw new ApiError(409, SCHEMA_MISSING)
   if (!options.dryRun && !status.enabled) throw new ApiError(409, 'مزامنة تاجر مقفولة. شغّلها الأول من لوحة التحكم.')
   if (!status.keyConfigured) throw new ApiError(400, 'TAAGER_API_KEY مش متضبط في Vercel')
   try {
@@ -194,22 +209,25 @@ export async function syncTaagerCatalog(options: { dryRun: boolean }): Promise<S
     if (products.length === 0) throw new Error('Taager رجّع صفر منتجات. مفيش حاجة اتغيرت.')
     const owner = await db.get<{ id: string }>(`SELECT id FROM users WHERE role = 'owner' LIMIT 1`)
     if (!owner) throw new Error('مفيش حساب مالك')
-    const existing = await db.all<{ id: string; taagerId: string; source: string | null; stock: number; priceCents: number; active: number; taagerCostCents: number | null; imageUrl: string | null; imageData: string | null; name: string }>(
-      `SELECT id, taager_id, source, stock, price_cents, active, taager_cost_cents, image_url, image_data, name FROM products WHERE taager_id IS NOT NULL`,
+    const existing = await db.all<{ id: string; taagerId: string; stock: number; priceCents: number; active: number; taagerCostCents: number | null; imageUrl: string | null; imageData: string | null; name: string }>(
+      `SELECT p.id, l.taager_id, p.stock, p.price_cents, p.active, l.taager_cost_cents, p.image_url, p.image_data, p.name FROM taager_links l JOIN products p ON p.id = l.product_id`,
     )
     const byTaager = new Map(existing.map((row) => [row.taagerId, row]))
     const now = nowIso()
     const writes: Array<(db: Db) => Promise<void>> = []
     for (const item of products) {
       const row = byTaager.get(item.taagerId)
-      if (row && row.source !== 'taager') { report.skipped += 1; report.warnings.push(`منتج ${item.taagerId} متربوط بمنتج مش تاجر. اتخطى`); continue }
       if (!row) {
         report.created += 1
-        writes.push((d) => d.run(
-          `INSERT INTO products (id, vendor_id, category_id, name, description, price_cents, old_price_cents, stock, image_url, image_data, commission_percent, active, created_at, updated_at, source, taager_id, taager_cost_cents, taager_synced_at)
-           VALUES (?, ?, NULL, ?, ?, ?, NULL, ?, ?, NULL, 0, 0, ?, ?, 'taager', ?, ?, ?)`,
-          [makeId(), owner.id, item.name, item.description, item.costCents, item.available ? AVAILABLE_STOCK : 0, item.imageUrl, now, now, item.taagerId, item.costCents, now],
-        ).then(() => undefined))
+        const productId = makeId()
+        writes.push(async (d) => {
+          await d.run(
+            `INSERT INTO products (id, vendor_id, category_id, name, description, price_cents, old_price_cents, stock, image_url, image_data, commission_percent, active, created_at, updated_at)
+             VALUES (?, ?, NULL, ?, ?, ?, NULL, ?, ?, NULL, 0, 0, ?, ?)`,
+            [productId, owner.id, item.name, item.description, item.costCents, item.available ? AVAILABLE_STOCK : 0, item.imageUrl, now, now],
+          )
+          await d.run('INSERT INTO taager_links (product_id, taager_id, taager_cost_cents, synced_at) VALUES (?, ?, ?, ?)', [productId, item.taagerId, item.costCents, now])
+        })
         continue
       }
       const newStock = !item.available ? 0 : row.stock > 0 ? row.stock : AVAILABLE_STOCK
@@ -219,13 +237,16 @@ export async function syncTaagerCatalog(options: { dryRun: boolean }): Promise<S
       if (!changed && !(belowCost && Number(row.active) === 1)) { report.unchanged += 1; continue }
       report.updated += 1
       // The selling price is never changed by sync. If it fell below Taager's cost the product is hidden (Taager rejects orders priced below cost).
-      writes.push((d) => d.run(
-        `UPDATE products SET stock = ?, taager_cost_cents = ?, taager_synced_at = ?, updated_at = ?,
-           image_url = CASE WHEN image_data IS NULL AND ? IS NOT NULL THEN ? ELSE image_url END,
-           active = CASE WHEN price_cents < ? THEN 0 ELSE active END
-         WHERE id = ? AND source = 'taager'`,
-        [newStock, item.costCents, now, now, item.imageUrl, item.imageUrl, item.costCents, row.id],
-      ).then(() => undefined))
+      writes.push(async (d) => {
+        await d.run(
+          `UPDATE products SET stock = ?, updated_at = ?,
+             image_url = CASE WHEN image_data IS NULL AND CAST(? AS TEXT) IS NOT NULL THEN CAST(? AS TEXT) ELSE image_url END,
+             active = CASE WHEN price_cents < CAST(? AS BIGINT) THEN 0 ELSE active END
+           WHERE id = ? AND id IN (SELECT product_id FROM taager_links)`,
+          [newStock, now, item.imageUrl, item.imageUrl, item.costCents, row.id],
+        )
+        await d.run('UPDATE taager_links SET taager_cost_cents = ?, synced_at = ? WHERE product_id = ?', [item.costCents, now, row.id])
+      })
     }
     if (!options.dryRun && writes.length) await tx(async (d) => { for (const write of writes) await write(d) })
     report.ok = true

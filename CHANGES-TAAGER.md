@@ -2,7 +2,7 @@
 
 ## Phase 1: catalog sync
 - `lib/taager.ts`. Owner-only API: `GET /api/taager`, `PATCH /api/taager {enabled}`, `POST /api/taager/sync {dryRun}`, `POST /api/taager/probe`.
-- Only rows with `products.source = 'taager'` are ever updated. Hand-made products (`source IS NULL`) are never touched.
+- Only products with a row in `taager_links` are ever updated. Hand-made products have no link row and are never touched.
 - New Taager products are inserted hidden (`active = 0`, no category). The selling price is never changed by sync. A product is hidden if its price falls below cost.
 - Sync does nothing unless the owner switches it on (dashboard > Taager). Dry run never writes products.
 - If auth fails or the response shape is unexpected, it logs a clear message and changes nothing.
@@ -15,4 +15,5 @@
 - Province naming and auth for the order call are unconfirmed.
 
 ## Migrations
-Adds products columns `source, taager_id, taager_cost_cents, taager_synced_at`, a unique index on `taager_id`, and tables `taager_sync_log`, `taager_orders`.
+No column is added to `products`. The link between a product and Taager lives in `taager_links(product_id, taager_id, taager_cost_cents, synced_at)`. Tables `taager_links`, `taager_sync_log`, `taager_orders` are plain `CREATE TABLE IF NOT EXISTS` in the normal SCHEMA batch (no foreign keys, so nothing locks products/orders). `scripts/migrate-taager.mjs` is an optional manual alternative. If the tables are missing the Taager page says so and sync stays off.
+`lib/db.ts`: the runtime pool now has a statement/query timeout and the init lock has a 10s lock_timeout, so a stuck query errors instead of hanging.

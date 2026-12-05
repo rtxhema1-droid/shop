@@ -17,17 +17,11 @@ export const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: stri
   // مدة التوصيل المتوقعة لكل محافظة بالأيام (اختيارية)
   { table: 'zones', column: 'delivery_days_min', ddl: 'INTEGER' },
   { table: 'zones', column: 'delivery_days_max', ddl: 'INTEGER' },
-  // Taager: المنتجات اللي مصدرها تاجر بس (source = 'taager') هي اللي المزامنة بتلمسها. الباقي source = NULL ومبيتغيرش
-  { table: 'products', column: 'source', ddl: 'TEXT' },
-  { table: 'products', column: 'taager_id', ddl: 'TEXT' },
-  { table: 'products', column: 'taager_cost_cents', ddl: 'BIGINT' },
-  { table: 'products', column: 'taager_synced_at', ddl: 'TEXT' },
 ]
 
 /** Idempotent extra DDL that depends on the columns above (runs after them). */
-export const EXTRA_MIGRATIONS: string[] = [
-  'CREATE UNIQUE INDEX IF NOT EXISTS idx_products_taager_id ON products(taager_id) WHERE taager_id IS NOT NULL',
-]
+/** Kept empty on purpose: Taager uses its own tables (scripts/migrate-taager.mjs). Nothing here may touch the products table. */
+export const EXTRA_MIGRATIONS: string[] = []
 
 export async function runColumnMigrations(driver: MigrationDriver) {
   for (const item of COLUMN_MIGRATIONS) {

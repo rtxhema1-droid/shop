@@ -879,7 +879,7 @@ export function AccountPage({ user }: { user: SessionUser }) {
 }
 
 type TaagerStatus = {
-  enabled: boolean; keyConfigured: boolean; ordersEnabled: boolean; taagerProducts: number
+  schemaReady: boolean; enabled: boolean; keyConfigured: boolean; ordersEnabled: boolean; taagerProducts: number
   lastSync: { ok: boolean; dryRun: boolean; fetched: number; created: number; updated: number; unchanged: number; deactivated: number; skipped: number; warnings: string[]; error?: string; at: string } | null
 }
 
@@ -900,9 +900,10 @@ export function TaagerPage() {
       <h2>{tr('مزامنة منتجات تاجر', 'Taager catalog sync')}</h2>
       <p className="muted">{tr('بتحدّث سعر التكلفة والمخزون والصور والاسم للمنتجات اللي جاية من تاجر بس. المنتجات اللي انت عملتها بإيدك عمرها ما بتتلمس. المنتجات الجديدة بتتضاف مخفية لحد ما تختار لها قسم وتفعّلها.', 'Updates cost, stock, images and name for Taager-sourced products only. Products you created by hand are never touched. New products are added hidden until you pick a category and activate them.')}</p>
       {status && !status.keyConfigured && <p className="muted"><b>{tr('مفتاح تاجر مش متضبط. حطه في Vercel باسم TAAGER_API_KEY.', 'Taager key is not set. Add it in Vercel as TAAGER_API_KEY.')}</b></p>}
+      {status && !status.schemaReady && <p className="muted"><b>{tr('جداول تاجر لسه ما اتجهزتش. المزامنة مقفولة.', 'Taager tables are not set up yet. Sync is off.')}</b></p>}
       <p>{tr('منتجات تاجر في المتجر:', 'Taager products in store:')} <b>{status?.taagerProducts ?? '...'}</b></p>
       <label>
-        <input type="checkbox" checked={Boolean(status?.enabled)} disabled={!status || busy} onChange={(event) => void run(() => api('taager', 'PATCH', { enabled: event.target.checked }), tr('تم الحفظ', 'Saved'))} />
+        <input type="checkbox" checked={Boolean(status?.enabled)} disabled={!status || busy || !status.schemaReady} onChange={(event) => void run(() => api('taager', 'PATCH', { enabled: event.target.checked }), tr('تم الحفظ', 'Saved'))} />
         {' '}{tr('تشغيل المزامنة', 'Sync enabled')}
       </label>
       <div className="row-actions" style={{ display: 'flex', gap: 8, margin: '12px 0', flexWrap: 'wrap' }}>
