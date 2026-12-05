@@ -1,6 +1,6 @@
 /* صفحة العرض العامة. بنفس لوحة ألوان المتجر (#06141B · #11212D · #253745 · #4A5C6A · #9BA8AB · #CCD0CF) */
 /* نسبة 60/20/10: 60% غامق (#06141B و #11212D) · 20% درجة أفتح (#253745 و #4A5C6A والنص) · 10% لون مميّز للإجراء الأساسي وكلمة SHOP بس */
-.lp { --lp-accent: #5FE3D1; --lp-accent-ink: #06141B; min-height: 100dvh; color: var(--text); font-family: var(--font, var(--font-cairo), system-ui, sans-serif); overflow-x: clip; }
+.lp { --lp-accent: #FF8A3D; --lp-accent-ink: #06141B; min-height: 100dvh; color: var(--text); font-family: var(--font, var(--font-cairo), system-ui, sans-serif); overflow-x: clip; }
 :where(.lp a) { color: inherit; }
 .lp a { text-decoration: none; }
 .lp svg { width: 1.1em; height: 1.1em; flex-shrink: 0; }
@@ -14,8 +14,8 @@
 .lp-bar-actions { display: flex; align-items: center; gap: 8px; }
 
 .lp-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 0 20px; border-radius: 999px; font: inherit; font-weight: 700; cursor: pointer; border: 1px solid transparent; transition: transform .25s var(--ease, ease), background .2s, border-color .2s, box-shadow .25s; white-space: nowrap; }
-.lp-btn-solid { background: var(--lp-accent); color: var(--lp-accent-ink); box-shadow: 0 6px 24px rgba(95, 227, 209, 0.22); }
-.lp-btn-solid:hover { transform: translateY(-2px); box-shadow: 0 10px 30px rgba(95, 227, 209, 0.38); }
+.lp-btn-solid { background: var(--lp-accent); color: var(--lp-accent-ink); box-shadow: 0 6px 24px rgba(255, 138, 61, 0.24); }
+.lp-btn-solid:hover { transform: translateY(-2px); box-shadow: 0 10px 30px rgba(255, 138, 61, 0.4); }
 .lp-btn-solid svg { transition: transform .25s var(--ease, ease); }
 .lp-btn-solid:hover svg { transform: translateX(-4px); }
 .lp-btn-ghost { background: rgba(37, 55, 69, 0.35); border-color: var(--line); color: var(--text); }
@@ -100,7 +100,12 @@ html.lp-js .lp-reveal.lp-in { opacity: 1; transform: none; }
   .lp-float-2 { inset-inline-end: 0; top: 0; }
   .lp-btn-lg { flex: 1 1 auto; }
 }
-@media (max-width: 380px) { .lp-bar-actions .lp-btn-ghost { display: none; } }
+@media (max-width: 560px) {
+  .lp-bar { padding-inline: 12px; gap: 8px; }
+  .lp-brand span { display: none; }
+  .lp-bar-actions { gap: 6px; }
+  .lp-bar-actions .lp-btn { min-height: 38px; padding: 0 11px; font-size: 0.86rem; gap: 5px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .lp-float { animation: none; }
   html.lp-js .lp-reveal { opacity: 1; transform: none; transition: none; }
