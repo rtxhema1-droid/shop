@@ -2,13 +2,131 @@
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ArrowUpRight, Eye, EyeOff, LogIn, UserPlus } from 'lucide-react'
-import { STORE_NAME } from '@/lib/config'
+import { STORE_NAME, WHATSAPP_DISPLAY } from '@/lib/config'
 import { Hue, LangSwitch, useLang } from './i18n'
 import { Field, Modal, api, errorText, formValues } from './shared'
 
 type Mode = 'in' | 'up'
 /** حالة الروبوت: بيتفاعل مع اللي بيحصل في الفورم */
 type Mood = 'idle' | 'watching' | 'hiding' | 'busy' | 'error'
+
+// ───────────────────────── نسيت كلمة السر (كود واتساب) ─────────────────────────
+
+/** خطوتين: الرقم → كود 6 أرقام + كلمة سر جديدة. الرد في الخطوة الأولى واحد للكل. */
+function PasswordReset({ onBack }: { onBack: () => void }) {
+  const { tr } = useLang()
+  const [step, setStep] = useState<'phone' | 'code'>('phone')
+  const [phone, setPhone] = useState('')
+  const [note, setNote] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [offline, setOffline] = useState(false)
+  const [done, setDone] = useState(false)
+  const [show, setShow] = useState(false)
+
+  async function askCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError('')
+    const values = formValues(event)
+    try {
+      const data = await api<{ delivery: string; message?: string }>('password-reset/request', 'POST', { phone: values.phone })
+      if (data.delivery === 'off') {
+        setOffline(true)
+        return
+      }
+      setPhone(values.phone)
+      setNote(data.message || tr('لو الرقم ده متسجل عندنا، هيوصلك كود على واتساب.', 'If that number is registered, a code is on its way on WhatsApp.'))
+      setStep('code')
+    } catch (reason) {
+      setError(errorText(reason, tr('مش قادر أبعت الكود دلوقتي — جرب تاني', 'Could not send the code. Try again.')))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function saveNew(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError('')
+    const values = formValues(event)
+    try {
+      await api('password-reset/verify', 'POST', { phone, code: values.code, newPassword: values.newPassword })
+      setDone(true)
+    } catch (reason) {
+      setError(errorText(reason, tr('الكود غلط أو انتهت مدته — اطلب كود جديد', 'That code is wrong or expired. Ask for a new one.')))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (done) {
+    return (
+      <div className="stack auth-form">
+        <p className="auth-swap">{tr('تمام — كلمة السر اتغيرت، وأي جهاز تاني كان داخل خرج.', 'Done. Your password changed, and any other signed-in device was signed out.')}</p>
+        <button className="btn btn-primary btn-lg full-w auth-go" type="button" onClick={onBack}>{tr('ادخل بكلمة السر الجديدة', 'Sign in with the new password')}</button>
+      </div>
+    )
+  }
+
+  if (offline) {
+    return (
+      <div className="stack auth-form">
+        <p className="auth-swap">{tr(`استعادة كلمة السر بالكود مش متاحة دلوقتي. كلم المتجر على ${WHATSAPP_DISPLAY} ونغيّرها لك.`, `Code reset isn't available right now. Message the shop on ${WHATSAPP_DISPLAY} and we'll change it for you.`)}</p>
+        <button className="btn btn-lg full-w" type="button" onClick={onBack}>{tr('رجوع', 'Back')}</button>
+      </div>
+    )
+  }
+
+  if (step === 'phone') {
+    return (
+      <form className="stack auth-form" onSubmit={askCode}>
+        <Field label={tr('الموبايل المسجل', 'Registered phone')} hint={tr('هيوصلك عليه كود 6 أرقام', 'A 6-digit code goes there')}>
+          <input name="phone" required autoComplete="tel" placeholder="01012345678" dir="ltr" inputMode="tel" />
+        </Field>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <button className="btn btn-primary btn-lg full-w auth-go" type="submit" disabled={busy}>
+          {busy ? tr('بيبعت…', 'Sending…') : tr('ابعتلي كود واتساب', 'Send me a WhatsApp code')}
+        </button>
+        <button type="button" className="auth-swap" onClick={onBack}>
+          {tr('فاكرها؟', 'Remembered it?')} <b>{tr('ادخل', 'Sign in')}</b>
+        </button>
+      </form>
+    )
+  }
+
+  return (
+    <form className="stack auth-form" onSubmit={saveNew}>
+      <p className="auth-swap">{note}</p>
+      <Field label={tr('الكود (6 أرقام)', 'Code (6 digits)')}>
+        <input name="code" required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} dir="ltr" placeholder="123456" />
+      </Field>
+      <Field label={tr('كلمة السر الجديدة', 'New password')} hint={tr('8 على الأقل', '8+ characters')}>
+        <div className="pw">
+          <input name="newPassword" type={show ? 'text' : 'password'} required minLength={8} maxLength={200} autoComplete="new-password" dir="ltr" />
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setShow(!show)}
+            aria-label={show ? tr('إخفاء كلمة السر', 'Hide password') : tr('إظهار كلمة السر', 'Show password')}
+          >
+            {show ? <EyeOff /> : <Eye />}
+          </button>
+        </div>
+      </Field>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <button className="btn btn-primary btn-lg full-w auth-go" type="submit" disabled={busy}>
+        {busy ? tr('بيتأكد…', 'Checking…') : tr('غيّر كلمة السر', 'Set the new password')}
+      </button>
+      <p className="auth-swap">{tr(`مش وصلك في دقيقة؟ كلم المتجر على ${WHATSAPP_DISPLAY}`, `Nothing in a minute? Message the shop on ${WHATSAPP_DISPLAY}`)}</p>
+      <button type="button" className="auth-swap" onClick={() => { setStep('phone'); setError(''); setNote('') }}>
+        {tr('مش وصلك الكود؟', "Didn't get the code?")} <b>{tr('ابعت تاني', 'Send again')}</b>
+      </button>
+    </form>
+  )
+}
 
 // ───────────────────────── نموذج الدخول/التسجيل (مشترك بين البوابة والمودال) ─────────────────────────
 
@@ -17,6 +135,9 @@ function AuthForm({ mode, onMode, compact, onMood }: { mode: Mode; onMode: (mode
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [show, setShow] = useState(false)
+  const [reset, setReset] = useState(false)
+
+  if (reset) return <PasswordReset onBack={() => { setReset(false); setError('') }} />
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -76,6 +197,11 @@ function AuthForm({ mode, onMode, compact, onMood }: { mode: Mode; onMode: (mode
           </button>
         </div>
       </Field>
+      {mode === 'in' && (
+        <button type="button" className="auth-forgot" onClick={() => { setReset(true); setError('') }}>
+          {tr('نسيت كلمة السر؟', 'Forgot your password?')}
+        </button>
+      )}
       {error && <p className="form-error" role="alert">{error}</p>}
       <button className="btn btn-primary btn-lg full-w auth-go" type="submit" disabled={busy}>
         {busy ? tr('بيترفع…', 'Lifting…') : mode === 'in' ? <>{tr('افتح الشتر', 'Open the shutter')} <ArrowUpRight /></> : tr('سجّلني', 'Sign me up')}

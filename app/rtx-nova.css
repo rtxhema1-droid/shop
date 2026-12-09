@@ -100,6 +100,8 @@ h2 { letter-spacing: 0; }
 .auth-swap { font-size: 14px; color: var(--muted); text-align: center; padding: 6px; }
 .auth-swap b { color: var(--hue-amber); }
 .auth-swap:hover b { text-decoration: underline; text-underline-offset: 4px; }
+.auth-forgot { justify-self: end; font-size: 13px; color: var(--muted); padding: 2px 4px; }
+.auth-forgot:hover { color: var(--hue-amber); text-decoration: underline; text-underline-offset: 4px; }
 .pw .icon-btn { inset-inline-start: auto; left: auto; right: 4px; }
 .pw input { padding: 13px 48px 13px 16px; }
 

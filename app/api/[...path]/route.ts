@@ -41,6 +41,7 @@ import { getAdminSettings, updateSettings } from '@/lib/settings'
 import { requirePassword } from '@/lib/validate'
 import { getTaagerStatus, probeTaager, setTaagerEnabled, syncTaagerCatalog } from '@/lib/taager'
 import { submitOrderToTaager } from '@/lib/taager-orders'
+import { requestPasswordReset, verifyPasswordReset } from '@/lib/password-reset'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -148,6 +149,9 @@ async function handlePost(request: NextRequest, path: string[]) {
     store.delete(SESSION_COOKIE)
     return json({ signedOut: true })
   }
+  // استعادة كلمة السر بكود واتساب — مسارات عامة (مش محتاجة تسجيل دخول)
+  if (resource === 'password-reset' && id === 'request') return json(await requestPasswordReset(body, clientIp(request)))
+  if (resource === 'password-reset' && id === 'verify') return json(await verifyPasswordReset(body, clientIp(request)))
 
   const user = await getCurrentUser()
   if (resource === 'taager' && id === 'sync') {
