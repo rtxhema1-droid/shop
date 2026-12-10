@@ -5,7 +5,7 @@
 :root, :root[data-theme='light'], :root[data-theme='dark'] {
   --bg: #06141B; --bg-2: #11212D; --surface: #11212D; --surface-2: #253745;
   --line: rgba(204, 208, 207, 0.12); --text: #CCD0CF; --muted: #9BA8AB;
-  --brand: #CCD0CF; --brand-rgb: 204, 208, 207; --brand-2: #9BA8AB; --brand-ink: #06141B;
+  --brand: #FF8A3D; --brand-rgb: 255, 138, 61; --brand-2: #FFB35C; --brand-ink: #06141B;
   --hue-teal: #CCD0CF; --hue-amber: #9BA8AB; --hue-sky: #9BA8AB; --hue-lilac: #CCD0CF; --hue-coral: #9BA8AB; --hue-mist: #CCD0CF;
   --glass: rgba(17, 33, 45, 0.7); --glass-card: linear-gradient(160deg, rgba(37, 55, 69, 0.55), rgba(17, 33, 45, 0.55));
   --edge: linear-gradient(135deg, rgba(204, 208, 207, 0.5), rgba(74, 92, 106, 0.1) 50%, rgba(74, 92, 106, 0.5));
