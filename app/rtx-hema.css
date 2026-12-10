@@ -126,7 +126,7 @@ html[data-fx='on'] .hero3d-title { position: absolute; width: 1px; height: 1px; 
 @media (max-width: 1000px) {
   .hero3d { padding-inline: 16px; min-height: auto; }
   .hero3d-in { grid-template-columns: 1fr; }
-  .hero3d-title { padding-block: 16svh 4svh; }
+  .hero3d-title { padding-block: 0 8px; }
   html[data-fx='on'] .hero3d { padding-top: 46svh; }
   .hero-feature-media { aspect-ratio: 4 / 3; }
 }
