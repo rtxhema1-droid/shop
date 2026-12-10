@@ -53,7 +53,7 @@
 .lp-chip { flex: 0 0 auto; min-height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line); background: rgba(17, 33, 45, 0.7); color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; transition: all .2s; }
 .lp-chip small { opacity: 0.7; margin-inline-start: 4px; }
 .lp-chip:hover { color: var(--text); border-color: rgba(204, 208, 207, 0.35); }
-.lp-chip.on { background: #4A5C6A; color: #fff; border-color: #9BA8AB; }
+.lp-chip.on { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
 
 .lp-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(10px, 2.4vw, 22px); }
 @media (min-width: 720px) { .lp-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
