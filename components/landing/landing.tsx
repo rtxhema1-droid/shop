@@ -80,7 +80,6 @@ export function Landing({ categories, products }: { categories: LandingCategory[
 
       <main>
         <section className="lp-hero">
-          <div className="lp-hero-glow" aria-hidden="true" />
           <div className="lp-hero-copy">
             <p className="lp-kicker">{PROMISE}، {PROMISE_SUB}</p>
             <h1 className="lp-title">RTX <span>SHOP</span></h1>
