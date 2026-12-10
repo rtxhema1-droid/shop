@@ -12,17 +12,75 @@ type Mood = 'idle' | 'watching' | 'hiding' | 'busy' | 'error'
 
 // ───────────────────────── نسيت كلمة السر (كود إيميل) ─────────────────────────
 
+const RESET_NOTICE = 'هيبعتلك كود ٦ أرقام على إيميلك. لو مش لاقيه، بص في السبام.'
+const RESET_NOTICE_EN = 'A 6-digit code goes to your email. Can\'t find it? Check your spam folder.'
+/** نفس مدة الانتظار المسموحة في السيرفر (COOLDOWN في lib/password-reset.ts) — أقل من كده السيرفر بيرفض */
+const RESET_COOLDOWN = 60
+
+/**
+ * 6 خانات كود للعرض بس، والقيمة الحقيقية في input واحد مخفي فوقهم:
+ * كيبورد الموبايل والـautofill بيشتغلوا مع الـinput المخفي، والخانات بتتحرك (الرقم بيلف ويكبر).
+ */
+function CodeBoxes({ value, onChange, disabled, shake }: { value: string; onChange: (next: string) => void; disabled?: boolean; shake?: boolean }) {
+  const { tr } = useLang()
+  const field = useRef<HTMLInputElement>(null)
+  const digits = Array.from({ length: 6 }, (_, index) => value[index] ?? '')
+  const active = Math.min(value.length, 5)
+
+  useEffect(() => {
+    if (!disabled) field.current?.focus()
+  }, [disabled])
+
+  return (
+    <div className={`code-boxes ${shake ? 'shake' : ''}`} dir="ltr" onClick={() => field.current?.focus()}>
+      <div className="code-box-row">
+        {digits.map((digit, index) => (
+          <span key={`${index}-${digit}`} className={`code-box ${digit ? 'filled' : ''} ${index === active && !disabled ? 'on' : ''}`} aria-hidden="true">
+            {digit && <b>{digit}</b>}
+          </span>
+        ))}
+      </div>
+      <input
+        ref={field}
+        className="code-field"
+        value={value}
+        onChange={(event) => onChange(event.target.value.replace(/\D/g, '').slice(0, 6))}
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        pattern="[0-9]*"
+        maxLength={6}
+        disabled={disabled}
+        aria-label={tr('الكود 6 أرقام', 'The 6-digit code')}
+      />
+    </div>
+  )
+}
+
 /** خطوتين: الإيميل → كود 6 أرقام + كلمة سر جديدة. الرد في الخطوة الأولى واحد للكل. */
 function PasswordReset({ onBack }: { onBack: () => void }) {
   const { tr } = useLang()
   const [step, setStep] = useState<'email' | 'code'>('email')
   const [email, setEmail] = useState('')
-  const [note, setNote] = useState('')
+  const [code, setCode] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [offline, setOffline] = useState(false)
   const [done, setDone] = useState(false)
   const [show, setShow] = useState(false)
+  const [verified, setVerified] = useState(false)
+  const [shake, setShake] = useState(false)
+  const [cooldown, setCooldown] = useState(0)
+
+  useEffect(() => {
+    if (cooldown <= 0) return
+    const timer = window.setTimeout(() => setCooldown((value) => value - 1), 1000)
+    return () => window.clearTimeout(timer)
+  }, [cooldown])
+
+  function wobble() {
+    setShake(true)
+    window.setTimeout(() => setShake(false), 480)
+  }
 
   async function askCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -37,7 +95,8 @@ function PasswordReset({ onBack }: { onBack: () => void }) {
         return
       }
       setEmail(values.email)
-      setNote(data.message || tr('لو الإيميل ده متسجل عندنا، هيوصلك كود في خلال دقيقة.', 'If that email is registered, a code is on its way.'))
+      setCode('')
+      setCooldown(RESET_COOLDOWN)
       setStep('code')
     } catch (reason) {
       setError(errorText(reason, tr('مش قادر أبعت الكود دلوقتي — جرب تاني', 'Could not send the code. Try again.')))
@@ -49,17 +108,55 @@ function PasswordReset({ onBack }: { onBack: () => void }) {
   async function saveNew(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
+    if (code.length !== 6) {
+      setError(tr('اكتب الـ٦ أرقام كلها.', 'Enter all 6 digits.'))
+      wobble()
+      return
+    }
     setBusy(true)
     setError('')
     const values = formValues(event)
     try {
-      await api('password-reset/verify', 'POST', { email, code: values.code, newPassword: values.newPassword })
-      setDone(true)
+      await api('password-reset/verify', 'POST', { email, code, newPassword: values.newPassword })
+      setVerified(true)
+      window.setTimeout(() => setDone(true), 1100)
     } catch (reason) {
       setError(errorText(reason, tr('الكود غلط أو انتهت مدته — اطلب كود جديد', 'That code is wrong or expired. Ask for a new one.')))
+      setCode('')
+      wobble()
     } finally {
       setBusy(false)
     }
+  }
+
+  async function resend() {
+    if (busy || cooldown > 0) return
+    setBusy(true)
+    setError('')
+    try {
+      const data = await api<{ delivery: string; message?: string }>('password-reset/request', 'POST', { email })
+      if (data.delivery === 'off') {
+        setOffline(true)
+        return
+      }
+      setCode('')
+      setCooldown(RESET_COOLDOWN)
+    } catch (reason) {
+      setError(errorText(reason, tr('مش قادر أبعت تاني دلوقتي — استنى شوية وجرب.', 'Could not resend right now. Wait a moment and try again.')))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (verified && !done) {
+    return (
+      <div className="stack auth-form code-ok">
+        <span className="code-check" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </span>
+        <p className="code-ok-text">{tr('تم التحقق', 'Verified')}</p>
+      </div>
+    )
   }
 
   if (done) {
@@ -83,7 +180,8 @@ function PasswordReset({ onBack }: { onBack: () => void }) {
   if (step === 'email') {
     return (
       <form className="stack auth-form" onSubmit={askCode}>
-        <Field label={tr('الإيميل المسجل', 'Registered email')} hint={tr('هيوصلك عليه كود 6 أرقام', 'A 6-digit code goes there')}>
+        <p className="notice">{tr(RESET_NOTICE, RESET_NOTICE_EN)}</p>
+        <Field label={tr('الإيميل المسجل', 'Registered email')} hint={tr('هيوصلك عليه كود ٦ أرقام', 'A 6-digit code goes there')}>
           <input name="email" type="email" required maxLength={254} autoComplete="email" placeholder="name@example.com" dir="ltr" inputMode="email" />
         </Field>
         {error && <p className="form-error" role="alert">{error}</p>}
@@ -99,10 +197,16 @@ function PasswordReset({ onBack }: { onBack: () => void }) {
 
   return (
     <form className="stack auth-form" onSubmit={saveNew}>
-      <p className="auth-swap">{note}</p>
-      <Field label={tr('الكود (6 أرقام)', 'Code (6 digits)')}>
-        <input name="code" required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} dir="ltr" placeholder="123456" />
+      <p className="notice">{tr(RESET_NOTICE, RESET_NOTICE_EN)}</p>
+      <Field label={tr('الكود (٦ أرقام)', 'Code (6 digits)')} hint={email} className="code-field-wrap">
+        <CodeBoxes value={code} onChange={setCode} disabled={busy} shake={shake} />
       </Field>
+      <button type="button" className="auth-resend" onClick={resend} disabled={busy || cooldown > 0}>
+        {cooldown > 0
+          ? tr(`مبعتلكش كود؟ استنى ${cooldown} ثانية`, `No code yet? Retry in ${cooldown}s`)
+          : tr('مبعتلكش كود؟ ابعت تاني', "Didn't get a code? Send again")}
+      </button>
+      <input type="hidden" name="code" value={code} readOnly />
       <Field label={tr('كلمة السر الجديدة', 'New password')} hint={tr('8 على الأقل', '8+ characters')}>
         <div className="pw">
           <input name="newPassword" type={show ? 'text' : 'password'} required minLength={8} maxLength={200} autoComplete="new-password" dir="ltr" />
@@ -120,9 +224,8 @@ function PasswordReset({ onBack }: { onBack: () => void }) {
       <button className="btn btn-primary btn-lg full-w auth-go" type="submit" disabled={busy}>
         {busy ? tr('بيتأكد…', 'Checking…') : tr('غيّر كلمة السر', 'Set the new password')}
       </button>
-      <p className="auth-swap">{tr('مش وصلك؟ بص في السبام، أو كلم المتجر على ' + WHATSAPP_DISPLAY, 'Nothing yet? Check spam, or message the shop on ' + WHATSAPP_DISPLAY)}</p>
-      <button type="button" className="auth-swap" onClick={() => { setStep('email'); setError(''); setNote('') }}>
-        {tr('مش وصلك الكود؟', "Didn't get the code?")} <b>{tr('ابعت تاني', 'Send again')}</b>
+      <button type="button" className="auth-swap" onClick={() => { setStep('email'); setError(''); setCode('') }}>
+        {tr('الإيميل غلط؟', 'Wrong email?')} <b>{tr('غيّره', 'Change it')}</b>
       </button>
     </form>
   )
@@ -241,39 +344,63 @@ function Robot({ lit, mood, up }: { lit: boolean; mood: Mood; up: boolean }) {
     return () => window.removeEventListener('pointermove', onMove)
   }, [lit, mood])
 
-  const mouth = !lit ? 'M52 78h16' : mood === 'error' ? 'M50 82q10-8 20 0' : mood === 'busy' ? 'M56 78h8' : 'M49 76q11 9 22 0'
+  const mouth = !lit ? 'M52 82h16' : mood === 'error' ? 'M50 84q10-8 20 0' : mood === 'busy' ? 'M56 82h8' : 'M48 79q12 10 24 0'
   return (
     <g ref={ref} className={`bot ${lit ? 'awake' : 'asleep'} mood-${mood}`}>
-      <line x1="60" y1="9" x2="60" y2="24" className="bot-line" />
-      <circle cx="60" cy="6" r="4.5" className="bot-tip" />
-      <rect x="3" y="52" width="14" height="34" rx="7" className="bot-ear" />
-      <rect x="103" y="52" width="14" height="34" rx="7" className="bot-ear" />
-      <rect x="14" y="22" width="92" height="90" rx="32" className="bot-head" />
-      <rect x="26" y="40" width="68" height="46" rx="20" className="bot-screen" />
+      <g className="bot-float">
+      <ellipse cx="60" cy="120" rx="38" ry="9" className="bot-shadow" fill="url(#shadow-soft)" />
+      <g className="bot-tilt">
+      <line x1="60" y1="21" x2="60" y2="7" className="bot-line" />
+      <circle cx="60" cy="5.5" r="4.6" className="bot-tip" />
+      <rect x="2" y="56" width="13" height="26" rx="6.5" className="bot-ear" />
+      <rect x="105" y="56" width="13" height="26" rx="6.5" className="bot-ear" />
+      <g className="bot-arm bot-arm-l">
+        <line x1="18" y1="98" x2="10" y2="110" className="bot-limb" />
+        <g transform="translate(10 110)">
+          <path d="M0 0l-4 6" /><path d="M0 0l0 7" /><path d="M0 0l4 6" />
+        </g>
+      </g>
+      <g className="bot-arm bot-arm-r">
+        <line x1="102" y1="98" x2="110" y2="110" className="bot-limb" />
+        <g transform="translate(110 110)">
+          <path d="M0 0l-4 6" /><path d="M0 0l0 7" /><path d="M0 0l4 6" />
+        </g>
+      </g>
+      <circle cx="60" cy="67" r="45" className="bot-ball" />
+      <ellipse cx="41" cy="37" rx="19" ry="12" className="bot-spec" transform="rotate(-26 41 37)" />
+      <ellipse cx="36" cy="31" rx="7" ry="4.4" className="bot-spec-core" transform="rotate(-26 36 31)" />
+      <circle cx="60" cy="67" r="45" className="bot-ring" />
+      <circle cx="60" cy="67" r="37" className="bot-face" />
+      <circle cx="60" cy="67" r="37" className="bot-inset" />
+      <path d="M27 50a37 37 0 0 1 66 0" className="bot-face-gloss" />
       {lit ? (
         <g className="bot-eyes">
-          {[46, 74].map((x) => (
-            <g key={x} transform={`translate(${x} 60)`}>
-              <circle r="9.5" className="bot-eye" />
-              <circle r="4.4" className="bot-pupil" />
+          {[45, 75].map((x) => (
+            <g key={x} transform={`translate(${x} 62)`}>
+              <ellipse cy="8" rx="8" ry="2.6" className="bot-eye-shade" />
+              <circle r="10" className="bot-eye" />
+              <circle cx="-3.2" cy="-3.6" r="2.7" className="bot-eye-glint" />
+              <circle r="4.6" className="bot-pupil" />
             </g>
           ))}
         </g>
       ) : (
         <g className="bot-closed">
-          <path d="M37 61q9 6 18 0M65 61q9 6 18 0" />
+          <path d="M35 63q10 7 20 0M65 63q10 7 20 0" />
         </g>
       )}
       <path d={mouth} className="bot-mouth" />
-      {!lit && <text x="100" y="26" className="bot-z">z<tspan dx="3" dy="-7">Z</tspan></text>}
-      <clipPath id="bot-clip"><rect x="14" y="22" width="92" height="90" rx="32" /></clipPath>
+      {!lit && <text x="96" y="30" className="bot-z">z<tspan dx="3" dy="-7">Z</tspan></text>}
+      <clipPath id="bot-clip"><circle cx="60" cy="67" r="37" /></clipPath>
       <g clipPath="url(#bot-clip)">
         <g className={`bot-hands ${mood === 'hiding' && lit ? 'up' : ''}`}>
-          <rect x="30" y="48" width="27" height="26" rx="12" />
-          <rect x="63" y="48" width="27" height="26" rx="12" />
+          <rect x="31" y="52" width="26" height="26" rx="13" />
+          <rect x="63" y="52" width="26" height="26" rx="13" />
         </g>
       </g>
       {up && lit && <circle cx="104" cy="30" r="3.4" className="bot-spark" />}
+      </g>
+      </g>
     </g>
   )
 }
@@ -318,24 +445,58 @@ function Lamp({ lit, onToggle }: { lit: boolean; onToggle: () => void }) {
     <>
       <defs>
         <linearGradient id="lamp-beam" gradientUnits="userSpaceOnUse" x1="0" y1="108" x2="0" y2="356">
-          <stop offset="0" stopColor="#CCD0CF" stopOpacity="0.5" />
-          <stop offset="1" stopColor="#CCD0CF" stopOpacity="0" />
+          <stop offset="0" stopColor="#FFB35C" stopOpacity="0.55" />
+          <stop offset="1" stopColor="#FFB35C" stopOpacity="0" />
         </linearGradient>
         <linearGradient id="lamp-shade" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stopColor="#1B2C38" />
-          <stop offset="0.5" stopColor="#4A5C6A" />
-          <stop offset="1" stopColor="#16242E" />
+          <stop offset="0" stopColor="#0A141B" />
+          <stop offset="0.14" stopColor="#33454F" />
+          <stop offset="0.38" stopColor="#7C909C" />
+          <stop offset="0.56" stopColor="#4C616D" />
+          <stop offset="0.82" stopColor="#1E2E38" />
+          <stop offset="1" stopColor="#080F15" />
         </linearGradient>
+        <radialGradient id="bot-ball" cx="0.36" cy="0.24" r="0.92">
+          <stop offset="0" stopColor="#41596A" />
+          <stop offset="0.42" stopColor="#22343F" />
+          <stop offset="1" stopColor="#0A1319" />
+        </radialGradient>
+        <linearGradient id="bot-face" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#04090D" />
+          <stop offset="0.55" stopColor="#0C181F" />
+          <stop offset="1" stopColor="#1E3039" />
+        </linearGradient>
+        <radialGradient id="bot-eye" cx="0.34" cy="0.28" r="0.85">
+          <stop offset="0" stopColor="#FFFFFF" />
+          <stop offset="0.58" stopColor="#E6EFF1" />
+          <stop offset="1" stopColor="#9FB3BA" />
+        </radialGradient>
+        <linearGradient id="bot-ear" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#3C5160" />
+          <stop offset="1" stopColor="#0D181F" />
+        </linearGradient>
+        <radialGradient id="shadow-soft" cx="0.5" cy="0.5" r="0.5">
+          <stop offset="0" stopColor="#000000" stopOpacity="0.62" />
+          <stop offset="0.6" stopColor="#000000" stopOpacity="0.28" />
+          <stop offset="1" stopColor="#000000" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id="floor-pool" cx="0.5" cy="0.5" r="0.5">
+          <stop offset="0" stopColor="#FFB35C" stopOpacity="0.3" />
+          <stop offset="1" stopColor="#FFB35C" stopOpacity="0" />
+        </radialGradient>
         <radialGradient id="lamp-bulb" cx="0.5" cy="0.4" r="0.7">
           <stop offset="0" stopColor="#FFFFFF" />
-          <stop offset="0.45" stopColor="#B8FFF0" />
-          <stop offset="1" stopColor="#35E0BE" />
+          <stop offset="0.45" stopColor="#FFE3BF" />
+          <stop offset="1" stopColor="#FF8A3D" />
         </radialGradient>
       </defs>
       <polygon points="116,110 144,110 236,356 24,356" className={`lamp-beam ${lit ? 'on' : ''}`} fill="url(#lamp-beam)" />
+      <ellipse cx="130" cy="352" rx="126" ry="20" className={`lamp-pool ${lit ? 'on' : ''}`} fill="url(#floor-pool)" />
       <g className={`lamp ${lit ? 'on' : ''}`}>
         <line x1="130" y1="0" x2="130" y2="58" className="lamp-wire" />
+        <ellipse cx="130" cy="110" rx="52" ry="9" fill="url(#shadow-soft)" opacity="0.75" />
         <path d="M112 58H148L180 104H80Z" fill="url(#lamp-shade)" className="lamp-shade" />
+        <path d="M84 103q46-11 92 0" fill="none" stroke="#A9BFC9" strokeOpacity="0.45" strokeWidth="1.4" strokeLinecap="round" />
         <ellipse cx="130" cy="104" rx="50" ry="5" className="lamp-rim" />
         <ellipse cx="130" cy="110" rx="14" ry="8.5" className={`lamp-bulb ${lit ? 'on' : ''}`} fill={lit ? 'url(#lamp-bulb)' : '#2B3B47'} />
         <g
@@ -386,12 +547,44 @@ export function WelcomeAuthScreen() {
   const { tr } = useLang()
   const [mode, setMode] = useState<Mode>('in')
   const [lit, setLit] = useState(false)
+  const [ready, setReady] = useState(false)
   const [mood, setMood] = useState<Mood>('idle')
-  const [swinging, setSwinging] = useState(false)
+  const [swinging, setSwinging] = useState(true)
 
   // الرابط /shop#signup (من صفحة العرض) بيفتح شاشة إنشاء الحساب
   useEffect(() => {
     if (window.location.hash === '#signup') setMode('up')
+  }, [])
+
+  // الترتيب زي الفيديو: المصباح يتمرجح → ينوّر → الروبوت يصحى → الفورم يدخل من اليمين.
+  // بنستنى مقدمة اللوجو تخلص (html[data-intro]) عشان الترتيب يتشاف مش يعدي ورا المقدمة.
+  useEffect(() => {
+    const timers: number[] = []
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const start = () => {
+      timers.push(window.setTimeout(() => setSwinging(false), 950))
+      if (calm) {
+        setLit(true)
+        setReady(true)
+        return
+      }
+      timers.push(window.setTimeout(() => setLit(true), 520))
+      timers.push(window.setTimeout(() => setReady(true), 1180))
+    }
+    if (!document.documentElement.dataset.intro) {
+      start()
+      return () => timers.forEach((timer) => window.clearTimeout(timer))
+    }
+    const observer = new MutationObserver(() => {
+      if (document.documentElement.dataset.intro) return
+      observer.disconnect()
+      start()
+    })
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-intro'] })
+    return () => {
+      observer.disconnect()
+      timers.forEach((timer) => window.clearTimeout(timer))
+    }
   }, [])
 
   const toggle = () => {
@@ -401,7 +594,7 @@ export function WelcomeAuthScreen() {
   }
 
   return (
-    <main className={`gate ${lit ? 'is-lit' : ''}`}>
+    <main className={`gate ${lit ? 'is-lit' : ''} ${ready ? 'is-ready' : ''}`}>
       <div className="gate-drops" aria-hidden="true">
         {DROPS.map((drop, index) => (
           <i key={index} style={{ left: `${drop.x}%`, top: `${drop.y}%`, width: drop.s, height: drop.s, opacity: drop.o }} />
