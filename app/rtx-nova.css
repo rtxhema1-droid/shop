@@ -174,7 +174,7 @@ html[data-intro] body { overflow: hidden; }
 .dash {
   --surface: rgba(255, 255, 255, 0.1); --surface-2: rgba(255, 255, 255, 0.13); --bg-2: rgba(255, 255, 255, 0.06);
   --line: rgba(255, 255, 255, 0.2); --text: #F4FAFA; --muted: #BCD2D6;
-  --brand: #CCD0CF; --brand-rgb: 204, 208, 207; --brand-ink: #06141B; --danger: #FFB4AC; --amber: #CCD0CF; --amber-rgb: 255, 208, 138;
+  --brand: #FF8A3D; --brand-rgb: 255, 138, 61; --brand-ink: #06141B; --danger: #FFB4AC; --amber: #FFB35C; --amber-rgb: 255, 179, 92;
   display: grid; grid-template-columns: 272px minmax(0, 1fr); gap: 16px; padding: 16px; min-height: 100dvh; color: var(--text);
   background: radial-gradient(1100px 700px at 8% -6%, #2c93a1 0%, transparent 62%), radial-gradient(900px 700px at 100% 108%, #1a5784 0%, transparent 60%), linear-gradient(155deg, #0c5766 0%, #253745 55%, #0a2b43 100%);
 }
