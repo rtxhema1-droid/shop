@@ -7,7 +7,7 @@ import {
   Cpu, Gamepad2, Headphones, Sparkles,
 } from 'lucide-react'
 import { CrystalButton, HoloCard, HoloPodium, flyThrough, fx } from '../rtx3d'
-import { MAX_QTY_PER_PRODUCT, PLACEHOLDERS, STORE_NAME, WHATSAPP_DISPLAY } from '@/lib/config'
+import { MAX_QTY_PER_PRODUCT, STORE_NAME, WHATSAPP_DISPLAY } from '@/lib/config'
 import { whatsappLink } from '@/lib/format'
 import { categoryCover, categoryPath, type CategoryNode } from './category-utils'
 import { Hue, LangSwitch, useLang, type HueName } from './i18n'
@@ -476,17 +476,17 @@ function ProductCard({
 
 function Specs({ product }: { product: Product }) {
   const { tr } = useLang()
-  const rows: Array<[string, string | null | undefined, string]> = [
-    [tr('البطارية', 'Battery'), product.battery, tr(PLACEHOLDERS.battery, '[Battery — owner fills in]')],
-    [tr('الضمان', 'Warranty'), product.warranty, tr(PLACEHOLDERS.warranty, '[Warranty — owner fills in]')],
-    [tr('محتويات العلبة', 'In the box'), product.boxContents, tr(PLACEHOLDERS.box, '[Box contents — owner fills in]')],
-  ]
+  const rows = ([
+    [tr('محتويات العلبة', 'In the box'), product.boxContents],
+  ] as Array<[string, string | null | undefined]>)
+    .filter((row): row is [string, string] => Boolean(row[1] && String(row[1]).trim()))
+  if (!rows.length) return null
   return (
     <dl className="specs">
-      {rows.map(([label, value, placeholder]) => (
+      {rows.map(([label, value]) => (
         <div key={label}>
           <dt>{label}</dt>
-          <dd className={value ? '' : 'todo'}>{value || placeholder}</dd>
+          <dd>{value}</dd>
         </div>
       ))}
     </dl>
@@ -525,7 +525,7 @@ function ProductModal({
             {product.oldPriceCents ? <s>{m(product.oldPriceCents)}</s> : null}
           </div>
           <p className={`stock-note ${out ? 'out' : ''}`}>
-            {out ? tr('نفد حالياً — كلّمنا على واتساب', 'Sold out for now. Ask us on WhatsApp.') : product.stock <= 3 ? tr(`باقي ${product.stock} قطع فقط`, `Only ${product.stock} left`) : tr('متوفر', 'In stock')} · {tr('البائع:', 'Seller:')} {product.storeName}
+            {out ? tr('نفد حالياً — كلّمنا على واتساب', 'Sold out for now. Ask us on WhatsApp.') : product.stock <= 3 ? tr(`باقي ${product.stock} قطع فقط`, `Only ${product.stock} left`) : tr('متوفر', 'In stock')}
           </p>
           <Specs product={product} />
           {product.description && <p className="pdesc">{product.description}</p>}
