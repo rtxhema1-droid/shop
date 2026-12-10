@@ -10,13 +10,13 @@ type Mode = 'in' | 'up'
 /** حالة الروبوت: بيتفاعل مع اللي بيحصل في الفورم */
 type Mood = 'idle' | 'watching' | 'hiding' | 'busy' | 'error'
 
-// ───────────────────────── نسيت كلمة السر (كود واتساب) ─────────────────────────
+// ───────────────────────── نسيت كلمة السر (كود إيميل) ─────────────────────────
 
-/** خطوتين: الرقم → كود 6 أرقام + كلمة سر جديدة. الرد في الخطوة الأولى واحد للكل. */
+/** خطوتين: الإيميل → كود 6 أرقام + كلمة سر جديدة. الرد في الخطوة الأولى واحد للكل. */
 function PasswordReset({ onBack }: { onBack: () => void }) {
   const { tr } = useLang()
-  const [step, setStep] = useState<'phone' | 'code'>('phone')
-  const [phone, setPhone] = useState('')
+  const [step, setStep] = useState<'email' | 'code'>('email')
+  const [email, setEmail] = useState('')
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -31,13 +31,13 @@ function PasswordReset({ onBack }: { onBack: () => void }) {
     setError('')
     const values = formValues(event)
     try {
-      const data = await api<{ delivery: string; message?: string }>('password-reset/request', 'POST', { phone: values.phone })
+      const data = await api<{ delivery: string; message?: string }>('password-reset/request', 'POST', { email: values.email })
       if (data.delivery === 'off') {
         setOffline(true)
         return
       }
-      setPhone(values.phone)
-      setNote(data.message || tr('لو الرقم ده متسجل عندنا، هيوصلك كود على واتساب.', 'If that number is registered, a code is on its way on WhatsApp.'))
+      setEmail(values.email)
+      setNote(data.message || tr('لو الإيميل ده متسجل عندنا، هيوصلك كود في خلال دقيقة.', 'If that email is registered, a code is on its way.'))
       setStep('code')
     } catch (reason) {
       setError(errorText(reason, tr('مش قادر أبعت الكود دلوقتي — جرب تاني', 'Could not send the code. Try again.')))
@@ -53,7 +53,7 @@ function PasswordReset({ onBack }: { onBack: () => void }) {
     setError('')
     const values = formValues(event)
     try {
-      await api('password-reset/verify', 'POST', { phone, code: values.code, newPassword: values.newPassword })
+      await api('password-reset/verify', 'POST', { email, code: values.code, newPassword: values.newPassword })
       setDone(true)
     } catch (reason) {
       setError(errorText(reason, tr('الكود غلط أو انتهت مدته — اطلب كود جديد', 'That code is wrong or expired. Ask for a new one.')))
@@ -74,21 +74,21 @@ function PasswordReset({ onBack }: { onBack: () => void }) {
   if (offline) {
     return (
       <div className="stack auth-form">
-        <p className="auth-swap">{tr(`استعادة كلمة السر بالكود مش متاحة دلوقتي. كلم المتجر على ${WHATSAPP_DISPLAY} ونغيّرها لك.`, `Code reset isn't available right now. Message the shop on ${WHATSAPP_DISPLAY} and we'll change it for you.`)}</p>
+        <p className="auth-swap">{tr(`استعادة كلمة السر بالإيميل مش متاحة دلوقتي. كلم المتجر على ${WHATSAPP_DISPLAY} ونغيّرها لك.`, `Email reset isn't available right now. Message the shop on ${WHATSAPP_DISPLAY} and we'll change it for you.`)}</p>
         <button className="btn btn-lg full-w" type="button" onClick={onBack}>{tr('رجوع', 'Back')}</button>
       </div>
     )
   }
 
-  if (step === 'phone') {
+  if (step === 'email') {
     return (
       <form className="stack auth-form" onSubmit={askCode}>
-        <Field label={tr('الموبايل المسجل', 'Registered phone')} hint={tr('هيوصلك عليه كود 6 أرقام', 'A 6-digit code goes there')}>
-          <input name="phone" required autoComplete="tel" placeholder="01012345678" dir="ltr" inputMode="tel" />
+        <Field label={tr('الإيميل المسجل', 'Registered email')} hint={tr('هيوصلك عليه كود 6 أرقام', 'A 6-digit code goes there')}>
+          <input name="email" type="email" required maxLength={254} autoComplete="email" placeholder="name@example.com" dir="ltr" inputMode="email" />
         </Field>
         {error && <p className="form-error" role="alert">{error}</p>}
         <button className="btn btn-primary btn-lg full-w auth-go" type="submit" disabled={busy}>
-          {busy ? tr('بيبعت…', 'Sending…') : tr('ابعتلي كود واتساب', 'Send me a WhatsApp code')}
+          {busy ? tr('بيبعت…', 'Sending…') : tr('ابعتلي كود على الإيميل', 'Email me a code')}
         </button>
         <button type="button" className="auth-swap" onClick={onBack}>
           {tr('فاكرها؟', 'Remembered it?')} <b>{tr('ادخل', 'Sign in')}</b>
@@ -120,8 +120,8 @@ function PasswordReset({ onBack }: { onBack: () => void }) {
       <button className="btn btn-primary btn-lg full-w auth-go" type="submit" disabled={busy}>
         {busy ? tr('بيتأكد…', 'Checking…') : tr('غيّر كلمة السر', 'Set the new password')}
       </button>
-      <p className="auth-swap">{tr(`مش وصلك في دقيقة؟ كلم المتجر على ${WHATSAPP_DISPLAY}`, `Nothing in a minute? Message the shop on ${WHATSAPP_DISPLAY}`)}</p>
-      <button type="button" className="auth-swap" onClick={() => { setStep('phone'); setError(''); setNote('') }}>
+      <p className="auth-swap">{tr('مش وصلك؟ بص في السبام، أو كلم المتجر على ' + WHATSAPP_DISPLAY, 'Nothing yet? Check spam, or message the shop on ' + WHATSAPP_DISPLAY)}</p>
+      <button type="button" className="auth-swap" onClick={() => { setStep('email'); setError(''); setNote('') }}>
         {tr('مش وصلك الكود؟', "Didn't get the code?")} <b>{tr('ابعت تاني', 'Send again')}</b>
       </button>
     </form>
@@ -179,8 +179,8 @@ function AuthForm({ mode, onMode, compact, onMood }: { mode: Mode; onMode: (mode
           <Field label={tr('الموبايل', 'Phone')}>
             <input name="phone" required autoComplete="tel" placeholder="01012345678" dir="ltr" inputMode="tel" />
           </Field>
-          <Field label={tr('الإيميل (اختياري)', 'Email (optional)')}>
-            <input name="email" type="email" maxLength={254} autoComplete="email" placeholder="name@example.com" dir="ltr" />
+          <Field label={tr('الإيميل', 'Email')} hint={tr('عليه كود استعادة كلمة السر', 'Used for password recovery')}>
+            <input name="email" type="email" required maxLength={254} autoComplete="email" placeholder="name@example.com" dir="ltr" inputMode="email" />
           </Field>
         </>
       )}

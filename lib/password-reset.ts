@@ -1,14 +1,13 @@
 import { randomInt } from 'node:crypto'
 import { getDb, makeId, nowIso, tx, type Db } from '@/lib/db'
 import { hashPassword, verifyPassword } from '@/lib/security'
-import { parseEgyptianPhone } from '@/lib/phone'
 import { ApiError } from '@/lib/errors'
-import { requirePassword } from '@/lib/validate'
-import { sendPasswordResetCode, whatsappApiEnabled } from '@/lib/whatsapp'
+import { requireEmail, requirePassword } from '@/lib/validate'
+import { mailEnabled, sendPasswordResetEmail } from '@/lib/mail'
 
 /**
- * استعادة كلمة السر بكود واتساب:
- *  1) العميل بيكتب رقمه → بنبعت كود 6 أرقام على واتساب (لو الرقم متسجل).
+ * استعادة كلمة السر بكود إيميل:
+ *  1) العميل بيكتب إيميله → بنبعت كود 6 أرقام على الإيميل (لو الإيميل متسجل).
  *  2) بيكتب الكود + كلمة السر الجديدة → بنغيّر الهاش وبنلغي كل الجلسات القديمة.
  * الكود نفسه مايتخزنش أبداً — بنخزن hash بـ scrypt بس، وصلاحيته 10 دقايق، وبيتستخدم مرة واحدة.
  */
@@ -17,12 +16,12 @@ const CODE_TTL_MS = 10 * 60 * 1000
 const MAX_ATTEMPTS = 5
 const WINDOW_MS = 10 * 60 * 1000
 const COOLDOWN_MS = 60 * 1000
-const MAX_PER_PHONE = 3
+const MAX_PER_EMAIL = 3
 const MAX_PER_IP = 12
 const MAX_VERIFY_PER_IP = 30
 
-/** نفس الرد في كل الحالات: موجود / مش موجود / اتبعت / مفيش واتساب متظبط */
-export const RESET_REQUEST_MESSAGE = 'لو الرقم ده متسجل عندنا، هيوصلك كود على واتساب في خلال دقيقة.'
+/** نفس الرد في كل الحالات: موجود / مش موجود / اتبعت / مفيش إيميل متظبط */
+export const RESET_REQUEST_MESSAGE = 'لو الإيميل ده متسجل عندنا، هيوصلك كود في خلال دقيقة — بص كمان في السبام.'
 const BAD_CODE = 'الكود غلط أو انتهت مدته — اطلب كود جديد'
 
 type Json = Record<string, unknown>
@@ -38,61 +37,54 @@ async function recordAttempt(db: Db, key: string) {
   await db.run('INSERT INTO login_attempts (id, identifier, created_at) VALUES (?, ?, ?)', [makeId(), key, nowIso()])
 }
 
-/** آخر مرة اتعمل فيها طلب كود للرقم ده (عشان الـ cooldown يبقى واحد للكل، متسجل أو لأ) */
+/** آخر مرة اتعمل فيها طلب كود للإيميل ده (عشان الـ cooldown يبقى واحد للكل، متسجل أو لأ) */
 async function lastRequestAt(db: Db, key: string) {
   const row = await db.get<{ createdAt: string }>('SELECT created_at FROM login_attempts WHERE identifier = ? ORDER BY created_at DESC LIMIT 1', [key])
   return row ? Date.parse(row.createdAt) : 0
 }
 
 export async function requestPasswordReset(input: Json, ip = 'unknown') {
-  const phone = parseEgyptianPhone(input.phone)
-  if (!phone) throw new ApiError(400, 'اكتب رقم موبايل مصري صحيح زي 01012345678')
+  const email = requireEmail(input.email)
 
   const db = await getDb()
-  const phoneKey = `reset-phone:${phone}`
+  const emailKey = `reset-email:${email}`
   const ipKey = `reset-ip:${ip}`
   const tooMany = 'طلبت كود كتير في وقت قصير — استنى شوية وجرب تاني'
-  await assertBelowLimit(db, phoneKey, MAX_PER_PHONE, tooMany)
+  await assertBelowLimit(db, emailKey, MAX_PER_EMAIL, tooMany)
   await assertBelowLimit(db, ipKey, MAX_PER_IP, tooMany)
-  if (Date.now() - (await lastRequestAt(db, phoneKey)) < COOLDOWN_MS) {
+  if (Date.now() - (await lastRequestAt(db, emailKey)) < COOLDOWN_MS) {
     throw new ApiError(429, 'استنى دقيقة قبل ما تطلب كود جديد')
   }
-  await recordAttempt(db, phoneKey)
+  await recordAttempt(db, emailKey)
   await recordAttempt(db, ipKey)
 
-  // مفيش واتساب متظبط في البيئة دي؟ بنقولها للعميل بصراحة بدل ما نوهمه إن فيه كود في السكة
-  if (!whatsappApiEnabled()) return { ok: true, delivery: 'off' as const, message: RESET_REQUEST_MESSAGE }
+  // مفيش إيميل متظبط في البيئة دي؟ بنقولها للعميل بصراحة بدل ما نوهمه إن فيه كود في السكة
+  if (!mailEnabled()) return { ok: true, delivery: 'off' as const, message: RESET_REQUEST_MESSAGE }
 
-  // الرد واحد للكل، فبنحسب الـ hash على طول عشان زمن الرد مايفرقش بين رقم متسجل ورقم لأ
+  // الرد واحد للكل، فبنحسب الـ hash على طول عشان زمن الرد مايفرقش بين إيميل متسجل وإيميل لأ
   const code = String(randomInt(0, 1_000_000)).padStart(6, '0')
   const codeHash = hashPassword(code)
-  const delivery = process.env.WHATSAPP_AUTH_TEMPLATE_NAME ? ('template' as const) : ('text' as const)
 
-  const users = await db.all<{ id: string }>(
-    'SELECT id FROM users WHERE phone = ? OR username = ? ORDER BY created_at ASC LIMIT 2',
-    [phone, phone],
-  )
-  // أكتر من حساب على نفس الرقم؟ منعملش reset لحساب ممكن ميكونش بتاعه
-  if (users.length === 1) {
-    const userId = users[0].id
+  const user = await db.get<{ id: string }>('SELECT id FROM users WHERE email = ? LIMIT 1', [email])
+  if (user) {
+    const userId = user.id
     const createdAt = nowIso()
-    await db.run('UPDATE password_resets SET consumed = 1 WHERE user_id = ? AND consumed = 0', [userId])
+    await db.run('UPDATE email_resets SET consumed = 1 WHERE user_id = ? AND consumed = 0', [userId])
     await db.run(
-      'INSERT INTO password_resets (id, user_id, phone, code_hash, expires_at, attempts, consumed, created_at) VALUES (?, ?, ?, ?, ?, 0, 0, ?)',
-      [makeId(), userId, phone, codeHash, new Date(Date.now() + CODE_TTL_MS).toISOString(), createdAt],
+      'INSERT INTO email_resets (id, user_id, email, code_hash, expires_at, attempts, consumed, created_at) VALUES (?, ?, ?, ?, ?, 0, 0, ?)',
+      [makeId(), userId, email, codeHash, new Date(Date.now() + CODE_TTL_MS).toISOString(), createdAt],
     )
-    const sent = await sendPasswordResetCode(phone, code)
-    if (!sent.delivered) console.warn('[rtx-shop-reset] code delivery failed', sent.channel)
+    const sent = await sendPasswordResetEmail(email, code)
+    if (!sent) console.warn('[rtx-shop-reset] code delivery failed')
     if (Math.random() < 0.1) {
-      await db.run('DELETE FROM password_resets WHERE created_at < ?', [new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()])
+      await db.run('DELETE FROM email_resets WHERE created_at < ?', [new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()])
     }
   }
-  return { ok: true, delivery, message: RESET_REQUEST_MESSAGE }
+  return { ok: true, delivery: 'email' as const, message: RESET_REQUEST_MESSAGE }
 }
 
 export async function verifyPasswordReset(input: Json, ip = 'unknown') {
-  const phone = parseEgyptianPhone(input.phone)
-  if (!phone) throw new ApiError(400, 'اكتب رقم موبايل مصري صحيح زي 01012345678')
+  const email = requireEmail(input.email)
   const code = typeof input.code === 'string' ? input.code.replace(/\D/g, '') : ''
   if (code.length !== 6) throw new ApiError(400, BAD_CODE)
   const password = requirePassword(input.newPassword)
@@ -103,14 +95,14 @@ export async function verifyPasswordReset(input: Json, ip = 'unknown') {
   await recordAttempt(db, ipKey)
 
   const row = await db.get<{ id: string; userId: string; codeHash: string; attempts: number }>(
-    'SELECT id, user_id, code_hash, attempts FROM password_resets WHERE phone = ? AND consumed = 0 AND expires_at > ? ORDER BY created_at DESC LIMIT 1',
-    [phone, nowIso()],
+    'SELECT id, user_id, code_hash, attempts FROM email_resets WHERE email = ? AND consumed = 0 AND expires_at > ? ORDER BY created_at DESC LIMIT 1',
+    [email, nowIso()],
   )
   if (!row) throw new ApiError(400, BAD_CODE)
 
   const attempts = Number(row.attempts ?? 0)
   if (attempts >= MAX_ATTEMPTS) {
-    await db.run('UPDATE password_resets SET consumed = 1 WHERE id = ?', [row.id])
+    await db.run('UPDATE email_resets SET consumed = 1 WHERE id = ?', [row.id])
     throw new ApiError(400, BAD_CODE)
   }
   let good = false
@@ -121,7 +113,7 @@ export async function verifyPasswordReset(input: Json, ip = 'unknown') {
   }
   if (!good) {
     const next = attempts + 1
-    await db.run('UPDATE password_resets SET attempts = ?, consumed = ? WHERE id = ?', [next, next >= MAX_ATTEMPTS ? 1 : 0, row.id])
+    await db.run('UPDATE email_resets SET attempts = ?, consumed = ? WHERE id = ?', [next, next >= MAX_ATTEMPTS ? 1 : 0, row.id])
     throw new ApiError(400, BAD_CODE)
   }
 
@@ -130,7 +122,7 @@ export async function verifyPasswordReset(input: Json, ip = 'unknown') {
     await inner.run('UPDATE users SET password_hash = ? WHERE id = ?', [passwordHash, row.userId])
     // كل الكوكيز القديمة بتبطل من أول لحظة
     await inner.run('DELETE FROM sessions WHERE user_id = ?', [row.userId])
-    await inner.run('UPDATE password_resets SET consumed = 1 WHERE user_id = ?', [row.userId])
+    await inner.run('UPDATE email_resets SET consumed = 1 WHERE user_id = ?', [row.userId])
   })
   return { ok: true }
 }

@@ -20,6 +20,7 @@ import {
   cleanUsername,
   normalizePhone,
   optionalEmail,
+  requireEmail,
   optionalSpec,
   optionalText,
   requirePassword,
@@ -55,10 +56,12 @@ export async function signUpCustomer(input: Json, ip = 'unknown') {
   await assertBelowLimit(db, `signup:${ip}`, 6, 'عملت حسابات كتير في وقت قصير — استنى شوية وجرب تاني')
   const name = cleanText(input.name, 'الاسم', 100)
   const phone = normalizePhone(input.phone)
-  const email = optionalEmail(input.email)
+  const email = requireEmail(input.email)
   const password = requirePassword(input.password)
-  const exists = await db.get('SELECT id FROM users WHERE username = ? OR (email IS NOT NULL AND email = ?)', [phone, email])
-  if (exists) throw new ApiError(409, 'الرقم ده (أو الإيميل) متسجل قبل كده — جرب تسجل دخول')
+  const emailTaken = await db.get('SELECT id FROM users WHERE email = ?', [email])
+  if (emailTaken) throw new ApiError(409, 'الإيميل ده متسجل قبل كده — سجل دخول أو استعد كلمة السر')
+  const exists = await db.get('SELECT id FROM users WHERE username = ?', [phone])
+  if (exists) throw new ApiError(409, 'الرقم ده متسجل قبل كده — جرب تسجل دخول')
   const id = makeId()
   try {
     await db.run(

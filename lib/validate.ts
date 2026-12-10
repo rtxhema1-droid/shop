@@ -30,6 +30,14 @@ export function optionalEmail(value: unknown) {
   return email
 }
 
+/** الإيميل إجباري (تسجيل العميل) — بيرجع نسخة lowercase بعد التحقق من الشكل */
+export function requireEmail(value: unknown) {
+  if (typeof value !== 'string' || !value.trim()) throw new ApiError(400, 'الإيميل مطلوب')
+  const email = value.trim().toLowerCase()
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ApiError(400, 'شكل الإيميل مش صحيح — اكتبه زي name@example.com')
+  return email
+}
+
 export function cleanUsername(value: unknown) {
   const username = cleanText(value, 'اسم المستخدم', 32).toLowerCase()
   if (!/^[a-z0-9._-]{3,32}$/.test(username)) throw new ApiError(400, 'اسم المستخدم لازم يبقى إنجليزي (حروف وأرقام) من 3 لـ 32 حرف')
