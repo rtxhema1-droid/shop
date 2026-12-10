@@ -1,5 +1,5 @@
 // إعدادات عامة (آمنة تتحمّل في المتصفح)
-export const STORE_NAME = 'RTX HEMA'
+export const STORE_NAME = 'RTX SHOP'
 export const WHATSAPP_NUMBER = '201203601981' // +20 120 360 1981
 export const WHATSAPP_DISPLAY = '0120 360 1981'
 export const CURRENCY = 'EGP'
