@@ -62,7 +62,7 @@ html[data-fx='on'] .fx-fallback { opacity: 0.55; }
 
 /* ───── الهيرو ───── */
 .hero3d { position: relative; min-height: calc(100svh - 110px); display: flex; flex-direction: column; justify-content: flex-end; max-width: 1280px; margin: auto; padding: 0 24px 48px; }
-.hero3d-title { margin-block: auto; align-self: center; font-size: clamp(3rem, 12vw, 9rem); line-height: 1; font-weight: 900; letter-spacing: 0.04em; direction: ltr; background: linear-gradient(100deg, #CCD0CF, #4A5C6A); -webkit-background-clip: text; background-clip: text; color: transparent; text-shadow: none; filter: drop-shadow(0 0 28px rgba(var(--brand-rgb), 0.35)); }
+.hero3d-title { margin-block: auto; align-self: center; font-size: clamp(3rem, 12vw, 9rem); line-height: 1; font-weight: 900; letter-spacing: 0.04em; direction: ltr; background: none; color: var(--text); text-shadow: none; }
 html[data-fx='on'] .hero3d-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .hero3d-in { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 24px; align-items: end; }
 .hero-copy.glass-panel { display: grid; gap: 16px; justify-items: start; padding: 28px; border-radius: var(--r-md); background: var(--glass-card); border: 1px solid var(--line); box-shadow: var(--shadow); }
@@ -142,7 +142,6 @@ html[data-fx='on'] .hero3d-title { position: absolute; width: 1px; height: 1px; 
 /* ═══════════ RTX SHOP — لوحات العرض الزجاجية + الشعار الذهبي/الأزرق ═══════════ */
 .wordmark span { color: #9BA8AB; text-shadow: 0 0 14px rgba(155, 168, 171, 0.55); }
 .wordmark em { color: var(--brand); font-weight: 800; text-shadow: 0 0 14px rgba(var(--brand-rgb), 0.6); }
-.hero3d-title { background: linear-gradient(100deg, #9BA8AB 0 38%, #CCD0CF 42%, #6FA3FF); -webkit-background-clip: text; background-clip: text; }
 
 .showcase-grid { display: grid; gap: 16px; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-template-areas: 'main main main main main gpu gpu gpu gpu toys toys toys' 'main main main main main gear gear gear gear cart cart cart'; }
 .sc-main { grid-area: main; } .sc-gpu { grid-area: gpu; } .sc-toys { grid-area: toys; } .sc-gear { grid-area: gear; } .sc-cart { grid-area: cart; }
