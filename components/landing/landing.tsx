@@ -2,7 +2,7 @@
 
 import Image from 'next/image'
 import Link from 'next/link'
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, MessageCircle, ShoppingBag } from 'lucide-react'
 import { PROMISE, PROMISE_SUB, STORE_NAME } from '@/lib/config'
 import { money, whatsappLink } from '@/lib/format'
@@ -18,21 +18,6 @@ const SHOP_HREF = '/shop'
 function Pic({ product, sizes, priority = false }: { product: LandingProduct; sizes: string; priority?: boolean }) {
   if (!product.imageUrl) return <span className="lp-noimg" aria-hidden="true" />
   return <Image src={product.imageUrl} alt={product.name} fill sizes={sizes} className="lp-img" priority={priority} loading={priority ? undefined : 'lazy'} />
-}
-
-/** ميل خفيف ناحية المؤشر (ماوس بس). على الموبايل الكارت ثابت. */
-function tilt(event: PointerEvent<HTMLElement>) {
-  if (event.pointerType !== 'mouse') return
-  const el = event.currentTarget
-  const r = el.getBoundingClientRect()
-  const x = (event.clientX - r.left) / r.width - 0.5
-  const y = (event.clientY - r.top) / r.height - 0.5
-  el.style.setProperty('--ry', `${(x * 12).toFixed(2)}deg`)
-  el.style.setProperty('--rx', `${(-y * 12).toFixed(2)}deg`)
-}
-function untilt(event: PointerEvent<HTMLElement>) {
-  event.currentTarget.style.setProperty('--ry', '0deg')
-  event.currentTarget.style.setProperty('--rx', '0deg')
 }
 
 export function Landing({ categories, products }: { categories: LandingCategory[]; products: LandingProduct[] }) {
@@ -95,9 +80,8 @@ export function Landing({ categories, products }: { categories: LandingCategory[
 
       <main>
         <section className="lp-hero">
-          <div className="lp-hero-glow" aria-hidden="true" />
           <div className="lp-hero-copy">
-            <p className="lp-kicker">{PROMISE} · {PROMISE_SUB}</p>
+            <p className="lp-kicker">{PROMISE}، {PROMISE_SUB}</p>
             <h1 className="lp-title">RTX <span>SHOP</span></h1>
             <p className="lp-lead">إلكترونيات وأدوات ومنتجات للبيت بأسعار واضحة. اتفرج على المنتجات، وادخل المتجر واطلب بكل سهولة.</p>
             <div className="lp-cta">
@@ -106,16 +90,14 @@ export function Landing({ categories, products }: { categories: LandingCategory[
             </div>
           </div>
           {stack.length > 0 && (
-            <div className="lp-stage" aria-hidden="true">
-              <div className="lp-lamp" />
-              {stack.map((p, i) => (
-                <div key={p.id} className={`lp-float lp-float-${i}`}>
-                  <div className="lp-float-card">
-                    <div className="lp-float-img"><Pic product={p} sizes="(max-width: 700px) 46vw, 280px" priority /></div>
-                    <div className="lp-float-meta"><span>{p.name}</span><b>{money(p.priceCents)}</b></div>
-                  </div>
-                </div>
-              ))}
+            <div className="lp-stage">
+              <Link href={productPath(stack[0].id)} className="lp-hero-card">
+                <span className="lp-hero-card-img"><Pic product={stack[0]} sizes="(max-width: 820px) 82vw, 300px" priority /></span>
+                <span className="lp-hero-card-body">
+                  <strong>{stack[0].name}</strong>
+                  <span className="lp-hero-card-price">{money(stack[0].priceCents)}</span>
+                </span>
+              </Link>
             </div>
           )}
         </section>
@@ -139,7 +121,7 @@ export function Landing({ categories, products }: { categories: LandingCategory[
             <ul className="lp-grid">
               {shown.map((p) => (
                 <li key={p.id} className="lp-reveal">
-                  <Link href={productPath(p.id)} className="lp-card" onPointerMove={tilt} onPointerLeave={untilt}>
+                  <Link href={productPath(p.id)} className="lp-card">
                     <span className="lp-card-img">
                       <Pic product={p} sizes="(max-width: 700px) 46vw, (max-width: 1100px) 30vw, 260px" />
                       {p.stock <= 0 && <em className="lp-badge">نفد المخزون</em>}
@@ -166,7 +148,7 @@ export function Landing({ categories, products }: { categories: LandingCategory[
       </main>
 
       <footer className="lp-foot">
-        <span>{PROMISE} · {PROMISE_SUB}</span>
+        <span>{STORE_NAME}</span>
         <a href={whatsappLink(`أهلاً ${STORE_NAME}، عندي سؤال عن منتجاتكم`)} target="_blank" rel="noopener noreferrer"><MessageCircle aria-hidden="true" /> واتساب</a>
       </footer>
     </div>
