@@ -102,8 +102,11 @@ html[data-intro] body { overflow: hidden; }
   .hero3d-in { grid-template-columns: minmax(0, 1fr); }
   .hero3d { min-height: auto; padding-top: 28px; }
   .hero3d-title { margin-block: 12px 28px; }
+  /* الزر العايم كان بيتغطّى على زرار واتساب اللي في الهيرو */
+  .wa-fab { display: none; }
 }
-@media (max-width: 400px) { .zlogo-word b { display: none; } }
+/* الاسم كامل على الموبايل: الشعار لازم يقول RTX SHOP مش RTX بس */
+@media (max-width: 400px) { .zlogo { font-size: 0.92rem; gap: 0.3em; } .zlogo-word { gap: 0.22em; } }
 @media (prefers-reduced-motion: reduce) {
   .zi .zmark, .zi .zlogo-word { animation-duration: .01s; animation-delay: 0s; }
   .section, .footer, .hero3d-title, .hero-copy, .hero-feature { animation: none !important; }
