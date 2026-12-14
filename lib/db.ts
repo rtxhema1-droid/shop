@@ -339,8 +339,22 @@ async function seed(db: Db) {
   await db.run(`INSERT INTO wallet_accounts (id, balance_cents, updated_at) VALUES ('owner', 0, ?) ON CONFLICT (id) DO NOTHING`, [created])
 }
 
+/**
+ * على Cloudflare Workers مفيش DATABASE_URL؛ الاتصال بييجي من Hyperdrive binding اسمه HYPERDRIVE.
+ * بنقراه من getCloudflareContext() وقت التشغيل بس (على Node/Vercel الدالة مش موجودة فبترجع فاضي).
+ */
+async function hyperdriveUrl(): Promise<string> {
+  try {
+    const { getCloudflareContext } = await import('@opennextjs/cloudflare')
+    const env = getCloudflareContext().env as { HYPERDRIVE?: { connectionString?: string } }
+    return env?.HYPERDRIVE?.connectionString || ''
+  } catch {
+    return ''
+  }
+}
+
 async function init() {
-  const url = connectionString()
+  const url = connectionString() || (await hyperdriveUrl())
   if (url) {
     const pool = (state.pool ??= createPool(url))
     state.main = makeDb(clientExec(pool))

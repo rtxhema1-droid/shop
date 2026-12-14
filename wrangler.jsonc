@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // نفس اسم الـ Worker الحي. أي تجربة تتنشر باسم مختلف عبر --name.
+  "name": "shop",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2025-03-25",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  // قاعدة البيانات بتوصل عبر Hyperdrive (Neon). الأسرار (SENDGRID_API_KEY ...) تتحط من الداشبورد أو wrangler secret، مش هنا.
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "9039a3cffdf641a6b25f2412d0cf6e4c"
+    }
+  ],
+  "vars": {
+    "MAIL_FROM": "rtxhema1@gmail.com",
+    "NEXT_PUBLIC_SITE_URL": "https://shop.rtx-shop.workers.dev",
+    "SITE_URL": "https://shop.rtx-shop.workers.dev"
+  },
+  "observability": {
+    "enabled": true
+  }
+}
