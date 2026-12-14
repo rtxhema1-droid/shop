@@ -1,3 +1,4 @@
+import { getCloudflareContext } from '@opennextjs/cloudflare'
 import pg from 'pg'
 import type { Pool, PoolClient } from 'pg'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -25,7 +26,7 @@ type SqliteDb = {
   exec: (sql: string) => void
   prepare: (sql: string) => { all: (...p: unknown[]) => Row[]; run: (...p: unknown[]) => { changes: number | bigint } }
 }
-type State = { pool?: Pool; sqlite?: SqliteDb; main?: Db; ready?: Promise<void>; chain?: Promise<unknown> }
+type State = { pool?: Pool; sqlite?: SqliteDb; main?: Db; ready?: Promise<void>; chain?: Promise<unknown>; workersUrl?: string }
 
 const globalState = globalThis as typeof globalThis & { __rtxState?: State }
 const state: State = (globalState.__rtxState ??= {})
@@ -71,11 +72,39 @@ const clientExec = (client: Pool | PoolClient): Exec => async (sql, params) => {
   return { rows: result.rows as Row[], changes: result.rowCount ?? 0 }
 }
 
+/**
+ * على Cloudflare Workers مينفعش نعيد استخدام Pool/Client مشترك بين الطلبات: كل طلب بياخد سياق تنفيذ
+ * مختلف، والاتصال اللي اتعمل في طلب قديم بيخلي الاستعلامات تعلّق لحد الـ query timeout.
+ * Hyperdrive معمول عشان يفتح اتصال بسرعة من الـ edge، فبنفتح Client جديد لكل استعلام ونقفله.
+ */
+function createWorkersExec(url: string): Exec {
+  return async (sql, params) => {
+    const client = new pg.Client({ connectionString: url, ssl: false })
+    await client.connect()
+    try {
+      const result = await client.query(toPostgres(sql), params as unknown[])
+      return { rows: result.rows as Row[], changes: result.rowCount ?? 0 }
+    } finally {
+      await client.end().catch(() => undefined)
+    }
+  }
+}
+
+async function withWorkersClient<T>(url: string, fn: (client: pg.Client) => Promise<T>): Promise<T> {
+  const client = new pg.Client({ connectionString: url, ssl: false })
+  await client.connect()
+  try {
+    return await fn(client)
+  } finally {
+    await client.end().catch(() => undefined)
+  }
+}
+
 function connectionString() {
   return process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.POSTGRES_PRISMA_URL || process.env.POSTGRES_URL_NON_POOLING || ''
 }
 
-function createPool(url: string) {
+function createPool(url: string, useSsl = true) {
   pg.types.setTypeParser(20, (value: string) => Number(value)) // BIGINT
   pg.types.setTypeParser(1700, (value: string) => Number(value)) // NUMERIC (SUM)
   const parsed = new URL(url)
@@ -84,9 +113,12 @@ function createPool(url: string) {
   parsed.searchParams.delete('supa')
   const pool = new pg.Pool({
     connectionString: parsed.toString(),
-    ssl: local ? undefined : { rejectUnauthorized: true, ca: process.env.DATABASE_CA_CERT?.replace(/\\n/g, '\n') || undefined },
+    ssl: local || !useSsl ? undefined : { rejectUnauthorized: true, ca: process.env.DATABASE_CA_CERT?.replace(/\\n/g, '\n') || undefined },
     max: Number(process.env.PG_POOL_MAX || 3),
-    idleTimeoutMillis: 10_000,
+    // على Workers (Hyperdrive) مينفعش نعيد استخدام نفس الاتصال بين الطلبات: كل طلب بياخد سياق مختلف
+    // والاتصال المشترك بيخلي الاستعلامات تعلّق لحد الـ query timeout. idleTimeoutMillis: 0 بيقفل الاتصال
+    // الخامل فورًا، فكل استعلام بيفتح اتصال جديد عبر Hyperdrive.
+    idleTimeoutMillis: useSsl ? 10_000 : 0,
     connectionTimeoutMillis: 10_000,
     // Client-side cap: a stuck query returns an error instead of hanging until Vercel kills the function.
     query_timeout: Number(process.env.PG_QUERY_TIMEOUT_MS || 20_000),
@@ -339,34 +371,62 @@ async function seed(db: Db) {
   await db.run(`INSERT INTO wallet_accounts (id, balance_cents, updated_at) VALUES ('owner', 0, ?) ON CONFLICT (id) DO NOTHING`, [created])
 }
 
+/**
+ * على Cloudflare Workers مفيش DATABASE_URL؛ الاتصال بييجي من Hyperdrive binding اسمه HYPERDRIVE.
+ * بنقراه من getCloudflareContext() وقت التشغيل بس (على Node/Vercel الدالة مش موجودة فبترجع فاضي).
+ */
+function hyperdriveUrl(): string {
+  try {
+    const env = getCloudflareContext().env as { HYPERDRIVE?: { connectionString?: string } }
+    return env?.HYPERDRIVE?.connectionString || ''
+  } catch {
+    return ''
+  }
+}
+
+/** تهيئة السكيما والترحيلات داخل معاملة واحدة (بتشتغل مع PoolClient على Node ومع Client على Workers). */
+async function runInit(client: pg.Client | pg.PoolClient) {
+  // Everything runs in one transaction, so the lock below is released by COMMIT/ROLLBACK (or by the
+  // connection dropping) and can never outlive the request on a pooled connection.
+  await client.query('BEGIN')
+  try {
+    // Fail fast instead of waiting forever for the init lock or for a table lock held by someone else.
+    await client.query("SET LOCAL lock_timeout = '8s'")
+    await client.query('SELECT pg_advisory_xact_lock(7274001)')
+    await client.query(SCHEMA)
+    await runColumnMigrations({
+      hasColumn: async (table, column) => {
+        const result = await client.query('SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2', [table, column])
+        return (result.rowCount ?? 0) > 0
+      },
+      exec: async (sql) => { await client.query(sql) },
+    })
+    await seed(makeDb(clientExec(client as unknown as pg.PoolClient)))
+    await client.query('COMMIT')
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined)
+    throw error
+  }
+}
+
 async function init() {
-  const url = connectionString()
+  const direct = connectionString()
+  // Hyperdrive بيوصل على بروكسي محلي جوّه الـ Worker من غير TLS، فبنطفي SSL في الحالة دي بس.
+  const hyperdrive = direct ? '' : hyperdriveUrl()
+  const url = direct || hyperdrive
   if (url) {
-    const pool = (state.pool ??= createPool(url))
+    if (hyperdrive) {
+      // Workers: client جديد لكل استعلام + client مخصوص لتهيئة السكيما.
+      state.workersUrl = url
+      state.main = makeDb(createWorkersExec(url))
+      await withWorkersClient(url, (client) => runInit(client))
+      return
+    }
+    const pool = (state.pool ??= createPool(url, true))
     state.main = makeDb(clientExec(pool))
     const client = await pool.connect()
     try {
-      // Everything runs in one transaction, so the lock below is released by COMMIT/ROLLBACK (or by the
-      // connection dropping) and can never outlive the request on a pooled connection.
-      await client.query('BEGIN')
-      try {
-        // Fail fast instead of waiting forever for the init lock or for a table lock held by someone else.
-        await client.query("SET LOCAL lock_timeout = '8s'")
-        await client.query('SELECT pg_advisory_xact_lock(7274001)')
-        await client.query(SCHEMA)
-        await runColumnMigrations({
-          hasColumn: async (table, column) => {
-            const result = await client.query('SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2', [table, column])
-            return (result.rowCount ?? 0) > 0
-          },
-          exec: async (sql) => { await client.query(sql) },
-        })
-        await seed(makeDb(clientExec(client)))
-        await client.query('COMMIT')
-      } catch (error) {
-        await client.query('ROLLBACK').catch(() => undefined)
-        throw error
-      }
+      await runInit(client)
     } finally {
       client.release()
     }
@@ -401,6 +461,20 @@ export async function getDb(): Promise<Db> {
 /** تنفيذ مجموعة عمليات كوحدة واحدة (يا كلها تنجح يا كلها تتلغي) */
 export async function tx<T>(operation: (db: Db) => Promise<T>): Promise<T> {
   await getDb()
+  if (state.workersUrl) {
+    // Workers: معاملة على اتصال واحد مخصوص، وبعده بيتقفل.
+    return withWorkersClient(state.workersUrl, async (client) => {
+      await client.query('BEGIN')
+      try {
+        const result = await operation(makeDb(clientExec(client as unknown as pg.PoolClient)))
+        await client.query('COMMIT')
+        return result
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => undefined)
+        throw error
+      }
+    })
+  }
   if (state.pool) {
     const client = await state.pool.connect()
     try {

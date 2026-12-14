@@ -23,9 +23,16 @@ export function snapWidth(value: unknown): ImageWidth {
   return IMAGE_WIDTHS.find((width) => width >= wanted) ?? 1200
 }
 
+/**
+ * sharp مكتبة أصلية (native) مش بتشتغل على Cloudflare Workers، والمسار اللي بيستخدمها
+ * (تحويل الصور لـ WebP مع Vercel Blob) مش مفعّل هناك. بنستوردها باسم متغير عشان الباندلر
+ * مايحاولش يحلّها وقت البناء؛ ولو مش موجودة بنرجع null والباقي بيكمّل بالصور الأصلية.
+ */
 async function loadSharp() {
   try {
-    return (await import('sharp')).default
+    const specifier = 'sharp'
+    const mod = (await import(/* webpackIgnore: true */ specifier)) as { default: unknown }
+    return mod.default as (input: Buffer) => any
   } catch {
     return null
   }
