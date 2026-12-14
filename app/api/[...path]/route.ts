@@ -53,10 +53,25 @@ function json(data: unknown, status = 200) {
   return NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } })
 }
 
+/**
+ * عنوان العميل اللي بيتحسب عليه الـ rate limit.
+ * cf-connecting-ip بيحطه Cloudflare ومش بيقبل تزوير من العميل، وده المصدر الأساسي.
+ * x-forwarded-for الأول مايتاخدش أبداً: أي حد يقدر يبعت الهيدر ده بقيمة عشوائية في كل طلب
+ * ويلف على حدود المحاولات (اتأكد بالتجربة: ٨ محاولات غلط بأرقام مزوّرة من غير 429).
+ * لو الهيدر مش موجود بناخد آخر قيمة في x-forwarded-for (اللي Cloudflare بيضيفها في الآخر).
+ */
 function clientIp(request: NextRequest) {
-  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-  const ip = forwarded || request.headers.get('x-real-ip') || 'unknown'
-  return ip.slice(0, 64)
+  const forwarded = (request.headers.get('x-forwarded-for') || '').split(',').map((part) => part.trim()).filter(Boolean)
+  const candidates = [
+    request.headers.get('cf-connecting-ip'),
+    request.headers.get('x-real-ip'),
+    forwarded.length ? forwarded[forwarded.length - 1] : '',
+  ]
+  for (const value of candidates) {
+    const ip = (value || '').trim().replace(/^\[|\]$/g, '')
+    if (/^[0-9a-fA-F:.]{3,64}$/.test(ip)) return ip
+  }
+  return 'unknown'
 }
 
 async function readBody(request: NextRequest, limit = 64_000): Promise<JsonBody> {

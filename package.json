@@ -16,15 +16,15 @@
     "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts"
   },
   "dependencies": {
-    "@vercel/blob": "^2.0.0",
+    "@vercel/blob": "^2.4.0",
     "framer-motion": "^12.0.0",
     "gsap": "^3.12.5",
     "lucide-react": "^1.16.0",
-    "next": "16.4.3",
+    "next": "^16.5.1",
     "pg": "^8.13.0",
     "react": "^19",
     "react-dom": "^19",
-    "sharp": "^0.34.0"
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@opennextjs/cloudflare": "^1.21.0",
