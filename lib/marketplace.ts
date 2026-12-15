@@ -481,7 +481,7 @@ export async function releaseExpiredReservations(db?: Db) {
       if (!current || current.status !== 'new' || current.stockState !== 'reserved') return
       const items = await t.all<{ productId: string; quantity: number }>('SELECT product_id, quantity FROM order_items WHERE order_id = ?', [order.id])
       for (const item of items) {
-        await t.run('UPDATE products SET reserved = MAX(reserved - ?, 0) WHERE id = ?', [Number(item.quantity), item.productId])
+        await t.run('UPDATE products SET reserved = CASE WHEN reserved - ? < 0 THEN 0 ELSE reserved - ? END WHERE id = ?', [Number(item.quantity), Number(item.quantity), item.productId])
       }
       await t.run(`UPDATE orders SET status = 'rejected', stock_state = 'released', cancel_reason = 'expired', reserved_until = NULL WHERE id = ? AND status = 'new'`, [order.id])
       await notifyOwner(t, 'reservation_expired', 'طلب اتلغى لانتهاء الحجز', `الطلب ${order.id.slice(0, 8).toUpperCase()} انتهت مدة حجزه (${RESERVATION_MINUTES} دقيقة) والمخزون رجع للمتجر.`, order.id)
@@ -624,7 +624,11 @@ export async function updateOrderStatus(actor: SessionUser, orderId: string, act
       if (!accepted.changes) throw new ApiError(409, 'حالة الطلب اتغيرت — حدّث الصفحة وجرب تاني')
       if (order.stockState === 'reserved') {
         for (const item of items) {
-          await t.run('UPDATE products SET stock = MAX(stock - ?, 0), reserved = MAX(reserved - ?, 0) WHERE id = ?', [Number(item.quantity), Number(item.quantity), item.productId])
+          // CASE بدل MAX/GREATEST: MAX(عمودين) مش موجود في Postgres، و GREATEST مش موجود في SQLite
+          await t.run(
+            'UPDATE products SET stock = CASE WHEN stock - ? < 0 THEN 0 ELSE stock - ? END, reserved = CASE WHEN reserved - ? < 0 THEN 0 ELSE reserved - ? END WHERE id = ?',
+            [Number(item.quantity), Number(item.quantity), Number(item.quantity), Number(item.quantity), item.productId],
+          )
         }
       }
       return { status: 'accepted', commissionCents: 0 }
@@ -633,7 +637,7 @@ export async function updateOrderStatus(actor: SessionUser, orderId: string, act
     if (!changed.changes) throw new ApiError(409, 'حالة الطلب اتغيرت — حدّث الصفحة وجرب تاني')
     for (const item of items) {
       // لسه محجوزة ← بنفكّ الحجز، ولو كانت اتخصمت فعلًا (طلب قديم) بنرجّعها للمخزون
-      if (order.stockState === 'reserved') await t.run('UPDATE products SET reserved = MAX(reserved - ?, 0) WHERE id = ?', [Number(item.quantity), item.productId])
+      if (order.stockState === 'reserved') await t.run('UPDATE products SET reserved = CASE WHEN reserved - ? < 0 THEN 0 ELSE reserved - ? END WHERE id = ?', [Number(item.quantity), Number(item.quantity), item.productId])
       else await t.run('UPDATE products SET stock = stock + ? WHERE id = ?', [Number(item.quantity), item.productId])
     }
     return { status: next, commissionCents: 0 }
@@ -656,7 +660,7 @@ export async function cancelOrder(customer: SessionUser, orderId: string) {
     if (!changed.changes) throw new ApiError(409, 'حالة الطلب اتغيرت — حدّث الصفحة وجرب تاني')
     const items = await t.all<{ productId: string; quantity: number }>('SELECT product_id, quantity FROM order_items WHERE order_id = ?', [orderId])
     for (const item of items) {
-      if (order.stockState === 'reserved') await t.run('UPDATE products SET reserved = MAX(reserved - ?, 0) WHERE id = ?', [Number(item.quantity), item.productId])
+      if (order.stockState === 'reserved') await t.run('UPDATE products SET reserved = CASE WHEN reserved - ? < 0 THEN 0 ELSE reserved - ? END WHERE id = ?', [Number(item.quantity), Number(item.quantity), item.productId])
       else await t.run('UPDATE products SET stock = stock + ? WHERE id = ?', [Number(item.quantity), item.productId])
     }
   })
