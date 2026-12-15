@@ -1,5 +1,5 @@
 import { getDb, makeId, nowIso, placeholders, tx, type Db, type Row } from '@/lib/db'
-import { burnVerify, hashPassword, verifyPassword } from '@/lib/security'
+import { burnVerify, hashPassword, verifyPassword, weakPasswordCandidates } from '@/lib/security'
 import { MAX_QTY_PER_PRODUCT } from '@/lib/config'
 import { isNotifiableStatus } from '@/lib/order-messages'
 import { getPublicSettings, readSettings } from '@/lib/settings'
@@ -452,6 +452,9 @@ type CartItem = { productId: string; name: string; priceCents: number; commissio
 export async function createOrders(customer: SessionUser, input: Json) {
   const list = input.items
   if (!Array.isArray(list) || list.length === 0 || list.length > 30) throw new ApiError(400, 'السلة فاضية — ضيف منتج الأول')
+  const db = await getDb()
+  // حد لمعدل إنشاء الطلبات لكل حساب: كل طلب بيحجز مخزون، فمن غير الحد ده حساب واحد يقدر يعلّق مخزون المتجر كله في دقايق
+  await assertBelowLimit(db, `order:${customer.id}`, 6, 'عملت طلبات كتير في وقت قصير — استنى شوية وجرب تاني')
   const phone = normalizePhone(input.phone ?? customer.phone, 'رقم الموبايل')
   const address = cleanText(input.address, 'العنوان', 300)
   const notes = optionalText(input.notes, 300)
@@ -510,6 +513,7 @@ export async function createOrders(customer: SessionUser, input: Json) {
     }
     return summary
   })
+  await recordAttempt(db, `order:${customer.id}`)
   return created
 }
 
@@ -681,7 +685,9 @@ export async function getDashboard(user: SessionUser) {
   let weakOwnerPassword = false
   if (isOwner) {
     const owner = await db.get<{ passwordHash: string }>('SELECT password_hash FROM users WHERE id = ?', [user.id])
-    weakOwnerPassword = Boolean(owner && verifyPassword('RTXHEMA3117', owner.passwordHash))
+    // قايمة كلمات السر الضعيفة بتيجي من البيئة (OWNER_WEAK_PASSWORDS) — مفيش كلمة سر مكتوبة في الكود
+    const weakCandidates = weakPasswordCandidates()
+    weakOwnerPassword = Boolean(owner && weakCandidates.some((candidate) => verifyPassword(candidate, owner.passwordHash)))
     const vendorRows = await db.all('SELECT id, name, username, phone, store_name, store_address, created_at FROM users WHERE role = \'vendor\' ORDER BY created_at DESC')
     const permissionRows = await db.all<{ userId: string; permission: string }>('SELECT user_id, permission FROM vendor_permissions WHERE enabled = 1')
     vendors = vendorRows.map((vendor) => ({ ...vendor, permissions: permissionRows.filter((row) => row.userId === vendor.id).map((row) => row.permission) }))
