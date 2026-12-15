@@ -74,11 +74,40 @@ function clientIp(request: NextRequest) {
   return 'unknown'
 }
 
+/**
+ * قراءة جسم الطلب بحد أقصى صارم. مش بنقرا الجسم كله وبعدين نقيسه: لو الطلب جاي من غير content-length
+ * (chunked) كنا ممكن نلم جسم ضخم في الذاكرة قبل ما نرفضه. بنقرا شريحة شريحة ونوقف فوراً لما نعدّي الحد.
+ */
 async function readBody(request: NextRequest, limit = 64_000): Promise<JsonBody> {
   const declared = Number(request.headers.get('content-length') ?? 0)
-  if (declared > limit * 2) throw new ApiError(413, 'حجم البيانات كبير أوي')
-  const text = await request.text()
-  if (text.length > limit) throw new ApiError(413, 'حجم البيانات كبير أوي')
+  if (Number.isFinite(declared) && declared > limit) throw new ApiError(413, 'حجم البيانات كبير أوي')
+  const stream = request.body
+  if (!stream) return {}
+  const reader = stream.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      total += value.byteLength
+      if (total > limit) {
+        await reader.cancel().catch(() => undefined)
+        throw new ApiError(413, 'حجم البيانات كبير أوي')
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const bytes = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  const text = new TextDecoder().decode(bytes)
   let value: unknown
   try {
     value = JSON.parse(text || '{}')
