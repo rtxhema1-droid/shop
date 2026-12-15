@@ -44,9 +44,38 @@ export function cleanUsername(value: unknown) {
   return username
 }
 
+/**
+ * كلمات سر شائعة بتتخمّن أول حاجة في أي هجوم — مرفوضة مهما كان طولها.
+ * القايمة صغيرة ومقصودة: أشهر اللي بيتكرر في التسريبات المصرية والعالمية.
+ */
+const COMMON_PASSWORDS = new Set([
+  '12345678', '123456789', '1234567890', '0123456789', '12345678910', '11111111', '00000000',
+  'password', 'password1', 'password123', 'passw0rd', 'p@ssw0rd', 'qwerty123', 'qwertyuiop',
+  '1q2w3e4r', '1qaz2wsx', 'iloveyou', 'admin123', 'administrator', 'welcome1', 'letmein1',
+  'abc12345', 'abcd1234', 'test1234', 'pass1234', 'egypt123', 'ahmed123', 'mohamed1',
+  'football', 'barcelona', 'asdfghjkl', 'zxcvbnm1', '12341234', '11223344', 'aa123456',
+])
+
+/** سلاسل متوقعة (أرقام أو حروف على الترتيب) — أي كلمة سر هي نفسها السلسلة دي بتبقى ضعيفة */
+const SEQUENCES = ['0123456789', 'abcdefghijklmnopqrstuvwxyz', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm']
+
+function isWeakPassword(value: string) {
+  const lower = value.toLowerCase()
+  if (COMMON_PASSWORDS.has(lower)) return true
+  if (/^(.)\1+$/.test(lower)) return true // كلها نفس الحرف
+  if (/^\d+$/.test(lower)) return true // أرقام بس
+  return SEQUENCES.some((sequence) => {
+    const reversed = sequence.split('').reverse().join('')
+    return sequence.startsWith(lower) || reversed.startsWith(lower) || sequence.includes(lower)
+  })
+}
+
 export function requirePassword(value: unknown) {
   if (typeof value !== 'string' || value.length < 8 || value.length > 200) {
     throw new ApiError(400, 'كلمة السر لازم تبقى 8 حروف أو أرقام على الأقل')
+  }
+  if (isWeakPassword(value)) {
+    throw new ApiError(400, 'كلمة السر دي سهلة التخمين — اختار كلمة فيها حروف وأرقام ومش شائعة')
   }
   return value
 }
