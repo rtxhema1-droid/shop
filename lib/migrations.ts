@@ -17,6 +17,11 @@ export const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: stri
   // مدة التوصيل المتوقعة لكل محافظة بالأيام (اختيارية)
   { table: 'zones', column: 'delivery_days_min', ddl: 'INTEGER' },
   { table: 'zones', column: 'delivery_days_max', ddl: 'INTEGER' },
+  // حجز المخزون: كمية محجوزة مؤقتًا لكل منتج + حالة الحجز لكل طلب
+  { table: 'products', column: 'reserved', ddl: 'INTEGER NOT NULL DEFAULT 0' },
+  { table: 'orders', column: 'reserved_until', ddl: 'TEXT' },
+  { table: 'orders', column: 'stock_state', ddl: "TEXT NOT NULL DEFAULT 'committed'" },
+  { table: 'orders', column: 'cancel_reason', ddl: 'TEXT' },
 ]
 
 /** Idempotent extra DDL that depends on the columns above (runs after them). */
