@@ -12,6 +12,7 @@ import {
 import {
   archiveProduct,
   authenticate,
+  cancelOrder,
   changePassword,
   createCategory,
   createOrders,
@@ -237,6 +238,10 @@ async function handlePost(request: NextRequest, path: string[]) {
   if (resource === 'categories') {
     requireRole(user, ['owner'])
     return json({ categoryId: await createCategory(body) }, 201)
+  }
+  if (resource === 'orders' && id && sub === 'cancel') {
+    const current = requireRole(user, ['user'])
+    return json(await cancelOrder(current, id))
   }
   if (resource === 'orders' && id && sub === 'verify') {
     const current = requireRole(user, ['user'])
