@@ -411,7 +411,7 @@ export function ProductForm({ product, categories, sellers, isOwner, onClose, on
         )}
         <Field label={tr('السعر (ج.م)', 'Price (EGP)')}><input name="price" type="number" min="0" step="0.01" required defaultValue={product ? product.priceCents / 100 : ''} inputMode="decimal" /></Field>
         <Field label={tr('السعر قبل الخصم (اختياري)', 'Price before discount (optional)')} hint={tr('لو كتبته هيظهر خصم على المنتج', 'Shows a discount badge on the product')}><input name="oldPrice" type="number" min="0" step="0.01" defaultValue={product?.oldPriceCents ? product.oldPriceCents / 100 : ''} inputMode="decimal" /></Field>
-        <Field label={tr('الكمية في المخزون', 'Stock quantity')}><input name="stock" type="number" min="0" step="1" required defaultValue={product?.stock ?? 1} inputMode="numeric" /></Field>
+        <Field label={tr('الكمية في المخزون', 'Stock quantity')} hint={product?.reserved ? tr(`منها ${product.reserved} محجوزة مؤقتًا في طلبات مفتوحة`, `${product.reserved} of it is on hold in open orders`) : undefined}><input name="stock" type="number" min="0" step="1" required defaultValue={product?.physicalStock ?? product?.stock ?? 1} inputMode="numeric" /></Field>
         {isOwner && (
           <Field label={tr('عمولتك على المنتج (%)', 'Your commission on this product (%)')} hint={tr('النسبة اللي بتاخدها من كل بيعة — إنت بس اللي بتحددها', 'Your cut of each sale. Only you can set it')}>
             <input name="commissionPercent" type="number" min="0" max="100" step="0.5" required defaultValue={product?.commissionPercent ?? 10} inputMode="decimal" />
@@ -538,7 +538,7 @@ export function ProductsPage({ dashboard, categories, isOwner, reload, initialQu
                 <small>{categoryPath(categories, product.categoryId)}{isOwner ? ` · ${product.storeName}` : ''}</small>
                 <div className="prow-tags">
                   <span className="price-mini">{m(product.priceCents)}</span>
-                  <span className={`stock ${product.stock === 0 ? 'zero' : product.stock <= 3 ? 'low' : ''}`}>{tr('المخزون:', 'Stock:')} {product.stock}</span>
+                  <span className={`stock ${product.stock === 0 ? 'zero' : product.stock <= 3 ? 'low' : ''}`}>{tr('المتاح:', 'Available:')} {product.stock}{product.reserved ? tr(` · محجوز ${product.reserved}`, ` · on hold ${product.reserved}`) : ''}</span>
                   {product.active === false && <span className="badge badge-rejected">{tr('مخفي', 'Hidden')}</span>}
                 </div>
               </div>
