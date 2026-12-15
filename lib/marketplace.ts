@@ -249,7 +249,7 @@ export async function updateZoneFee(id: string, input: Json) {
 
 // ───────────────────────── المنتجات ─────────────────────────
 
-const PRODUCT_FIELDS = `p.id, p.name, p.description, p.price_cents, p.old_price_cents, p.stock, p.category_id,
+const PRODUCT_FIELDS = `p.id, p.name, p.description, p.price_cents, p.old_price_cents, p.stock, p.reserved, p.category_id,
   p.image_url, p.updated_at, (p.image_data IS NOT NULL) AS has_image, p.vendor_id, u.store_name,
   p.battery, p.warranty, p.box_contents, p.created_at,
   (SELECT AVG(r.rating) FROM reviews r WHERE r.product_id = p.id) AS rating_avg,
@@ -257,9 +257,15 @@ const PRODUCT_FIELDS = `p.id, p.name, p.description, p.price_cents, p.old_price_
   (SELECT COUNT(DISTINCT oi.order_id) FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.product_id = p.id AND o.status <> 'rejected') AS orders_count`
 
 function shapeProduct(row: Row) {
-  const { hasImage, imageUrl, active, ratingAvg, ratingCount, ordersCount, ...rest } = row
+  const { hasImage, imageUrl, active, ratingAvg, ratingCount, ordersCount, stock, reserved, ...rest } = row
+  const physicalStock = Number(stock ?? 0)
+  const heldStock = Number(reserved ?? 0)
   const shaped: Row = {
     ...rest,
+    // stock اللي بيظهر للواجهة = المتاح للبيع فعلًا (المخزون الحقيقي ناقص الكميات المحجوزة مؤقتًا)
+    stock: Math.max(0, physicalStock - heldStock),
+    physicalStock,
+    reserved: heldStock,
     ratingAvg: ratingAvg === null || ratingAvg === undefined ? null : Math.round(Number(ratingAvg) * 10) / 10,
     ratingCount: Number(ratingCount ?? 0),
     ordersCount: Number(ordersCount ?? 0),
@@ -282,6 +288,7 @@ export async function getPublicProducts() {
 /** منتج واحد ظاهر في المتجر (لصفحة المنتج). null لو مش موجود أو مخفي. */
 export async function getProductById(id: string) {
   const db = await getDb()
+  await releaseExpiredReservations(db)
   const row = await db.get(`SELECT ${PRODUCT_FIELDS} FROM products p JOIN users u ON u.id = p.vendor_id WHERE p.id = ? AND p.active = 1`, [id])
   return row ? shapeProduct(row) : null
 }
@@ -441,6 +448,48 @@ export async function deleteProductPermanently(actor: SessionUser, id: string) {
   await db.run('DELETE FROM products WHERE id = ?', [id])
 }
 
+// ───────────────────────── حجز المخزون ─────────────────────────
+
+/** مدة حجز الكمية بعد إنشاء الطلب. بعدها الحجز بيتلغي والمخزون يرجع للمتجر تلقائيًا. */
+export const RESERVATION_MINUTES = Number(process.env.RESERVATION_MINUTES || 60)
+/** كل قد إيه ندوّر على حجوزات منتهية (ms). افتراضيًا دقيقة. */
+const SWEEP_INTERVAL_MS = Number(process.env.RESERVATION_SWEEP_MS || 60_000)
+/** أقصى عدد طلبات مفتوحة (لسه محجوزة) للعميل الواحد */
+export const MAX_OPEN_ORDERS = 3
+
+let lastSweepAt = 0
+/**
+ * إرجاع الكميات المحجوزة للطلبات اللي انتهت مدة حجزها.
+ *
+ * ليه lazy مش cron: الـWorker هنا مفيهوش scheduled handler ولا Cron Trigger، وإضافة واحدة كانت هتغيّر
+ * طريقة البناء والنشر (OpenNext بيولّد الـworker بنفسه). فالتنظيف بيحصل عند أي قراءة للمخزون أو الطلبات،
+ * بحد أقصى مرة كل دقيقة لكل نسخة من الـWorker. الأمان مش معتمد على التنظيف: الحجز نفسه محمي بحارس ذري
+ * (stock - reserved >= الكمية) فالبيع الزيادة مستحيل حتى لو التنظيف اتأخر.
+ */
+export async function releaseExpiredReservations(db?: Db) {
+  const now = Date.now()
+  if (now - lastSweepAt < SWEEP_INTERVAL_MS) return 0
+  lastSweepAt = now
+  const conn = db ?? (await getDb())
+  const expired = await conn.all<{ id: string }>(
+    `SELECT id FROM orders WHERE status = 'new' AND stock_state = 'reserved' AND reserved_until IS NOT NULL AND reserved_until < ? ORDER BY created_at LIMIT 50`,
+    [nowIso()],
+  )
+  for (const order of expired) {
+    await tx(async (t) => {
+      const current = await t.get<{ status: string; stockState: string }>('SELECT status, stock_state FROM orders WHERE id = ?', [order.id])
+      if (!current || current.status !== 'new' || current.stockState !== 'reserved') return
+      const items = await t.all<{ productId: string; quantity: number }>('SELECT product_id, quantity FROM order_items WHERE order_id = ?', [order.id])
+      for (const item of items) {
+        await t.run('UPDATE products SET reserved = MAX(reserved - ?, 0) WHERE id = ?', [Number(item.quantity), item.productId])
+      }
+      await t.run(`UPDATE orders SET status = 'rejected', stock_state = 'released', cancel_reason = 'expired', reserved_until = NULL WHERE id = ? AND status = 'new'`, [order.id])
+      await notifyOwner(t, 'reservation_expired', 'طلب اتلغى لانتهاء الحجز', `الطلب ${order.id.slice(0, 8).toUpperCase()} انتهت مدة حجزه (${RESERVATION_MINUTES} دقيقة) والمخزون رجع للمتجر.`, order.id)
+    })
+  }
+  return expired.length
+}
+
 // ───────────────────────── الطلبات ─────────────────────────
 
 async function notifyOwner(db: Db, kind: string, title: string, body: string, orderId: string | null) {
@@ -455,6 +504,8 @@ export async function createOrders(customer: SessionUser, input: Json) {
   const db = await getDb()
   // حد لمعدل إنشاء الطلبات لكل حساب: كل طلب بيحجز مخزون، فمن غير الحد ده حساب واحد يقدر يعلّق مخزون المتجر كله في دقايق
   await assertBelowLimit(db, `order:${customer.id}`, 6, 'عملت طلبات كتير في وقت قصير — استنى شوية وجرب تاني')
+  // قبل ما نحسب المتاح، نرجّع حجوزات الطلبات اللي انتهت مدتها
+  await releaseExpiredReservations(db)
   const phone = normalizePhone(input.phone ?? customer.phone, 'رقم الموبايل')
   const address = cleanText(input.address, 'العنوان', 300)
   const notes = optionalText(input.notes, 300)
@@ -462,6 +513,13 @@ export async function createOrders(customer: SessionUser, input: Json) {
   const created = await tx(async (db) => {
     const zone = await db.get<{ id: string; name: string; shippingFeeCents: number }>('SELECT id, name, shipping_fee_cents FROM zones WHERE id = ?', [zoneId])
     if (!zone) throw new ApiError(400, 'المحافظة دي مش متاحة للتوصيل')
+    const openOrders = await db.get<{ total: number }>(
+      `SELECT COUNT(*) AS total FROM orders WHERE customer_id = ? AND status = 'new' AND (reserved_until IS NULL OR reserved_until > ?)`,
+      [customer.id, nowIso()],
+    )
+    if (Number(openOrders?.total ?? 0) >= MAX_OPEN_ORDERS) {
+      throw new ApiError(409, `عندك ${MAX_OPEN_ORDERS} طلبات مفتوحة لسه. استنى لما ينتهي حجزهم (${RESERVATION_MINUTES} دقيقة) أو كلّم المتجر يقفل واحد منهم، وبعدها اطلب تاني.`)
+    }
     const groups = new Map<string, { storeName: string; items: CartItem[] }>()
     for (const raw of list) {
       if (!raw || typeof raw !== 'object') throw new ApiError(400, 'بيانات المنتج مش صحيحة')
@@ -491,22 +549,27 @@ export async function createOrders(customer: SessionUser, input: Json) {
     const freeShipping = settings.freeShippingThresholdCents !== null && cartSubtotal >= settings.freeShippingThresholdCents
     const shippingFee = freeShipping ? 0 : Number(zone.shippingFeeCents)
     const createdAt = nowIso()
+    const reservedUntil = new Date(Date.now() + RESERVATION_MINUTES * 60_000).toISOString()
     const summary: Array<{ id: string; code: string; storeName: string; subtotalCents: number; shippingFeeCents: number }> = []
     for (const [vendorId, group] of groups) {
       const subtotal = group.items.reduce((total, item) => total + item.priceCents * item.quantity, 0)
       const orderId = makeId()
       await db.run(
-        `INSERT INTO orders (id, customer_id, vendor_id, zone_id, zone_name, customer_name, customer_phone, delivery_address, notes, status, subtotal_cents, shipping_fee_cents, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)`,
-        [orderId, customer.id, vendorId, zone.id, zone.name, customer.name, phone, address, notes, subtotal, shippingFee, createdAt],
+        `INSERT INTO orders (id, customer_id, vendor_id, zone_id, zone_name, customer_name, customer_phone, delivery_address, notes, status, subtotal_cents, shipping_fee_cents, created_at, reserved_until, stock_state)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, 'reserved')`,
+        [orderId, customer.id, vendorId, zone.id, zone.name, customer.name, phone, address, notes, subtotal, shippingFee, createdAt, reservedUntil],
       )
       for (const item of group.items) {
         await db.run(
           'INSERT INTO order_items (id, order_id, product_id, product_name, unit_price_cents, quantity, commission_percent) VALUES (?, ?, ?, ?, ?, ?, ?)',
           [makeId(), orderId, item.productId, item.name, item.priceCents, item.quantity, item.commission],
         )
-        const stock = await db.run('UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?', [item.quantity, item.productId, item.quantity])
-        if (!stock.changes) throw new ApiError(409, `المخزون مش كفاية لـ «${item.name}»`)
+        // حجز ذري: الشرط stock - reserved >= الكمية بيتنفّذ جوّه قاعدة البيانات، فطلبين على آخر قطعة مش بينجحوا الاتنين
+        const reserve = await db.run(
+          'UPDATE products SET reserved = reserved + ? WHERE id = ? AND active = 1 AND stock - reserved >= ?',
+          [item.quantity, item.productId, item.quantity],
+        )
+        if (!reserve.changes) throw new ApiError(409, `المخزون مش كفاية لـ «${item.name}» — في حد تاني حجز الكمية قبلك`)
       }
       await notifyOwner(db, 'new_order', 'طلب جديد', `${customer.name} (${phone}) طلب ${group.items.length} منتج من ${group.storeName} — ${zone.name}`, orderId)
       summary.push({ id: orderId, code: orderId.slice(0, 8).toUpperCase(), storeName: group.storeName, subtotalCents: subtotal, shippingFeeCents: shippingFee })
@@ -519,7 +582,7 @@ export async function createOrders(customer: SessionUser, input: Json) {
 
 export async function updateOrderStatus(actor: SessionUser, orderId: string, action: unknown) {
   const db = await getDb()
-  const order = await db.get<{ id: string; vendorId: string; status: string; customerName: string; customerPhone: string }>('SELECT id, vendor_id, status, customer_name, customer_phone FROM orders WHERE id = ?', [orderId])
+  const order = await db.get<{ id: string; vendorId: string; status: string; customerName: string; customerPhone: string; stockState: string; reservedUntil: string | null }>('SELECT id, vendor_id, status, customer_name, customer_phone, stock_state, reserved_until FROM orders WHERE id = ?', [orderId])
   if (!order) throw new ApiError(404, 'الطلب مش موجود')
   if (actor.role === 'vendor') {
     if (order.vendorId !== actor.id) throw new ApiError(403, 'مينفعش تدير طلب تاجر تاني')
@@ -547,11 +610,31 @@ export async function updateOrderStatus(actor: SessionUser, orderId: string, act
       }
       return { status: next, commissionCents: commission }
     }
-    const changed = await t.run('UPDATE orders SET status = ? WHERE id = ? AND status = ?', [next, orderId, order.status])
+    const items = await t.all<{ productId: string; quantity: number }>('SELECT product_id, quantity FROM order_items WHERE order_id = ?', [orderId])
+    if (next === 'accepted') {
+      // الحجز بيتحوّل لخصم نهائي من المخزون وقت القبول.
+      // الطلبات القديمة (stock_state = committed) اتخصمت وقت الإنشاء، فمفيش خصم تاني.
+      if (order.stockState === 'reserved' && order.reservedUntil && Date.parse(order.reservedUntil) < Date.now()) {
+        throw new ApiError(409, 'انتهت مدة حجز الطلب ده والمخزون رجع للمتجر — اطلب من العميل تاني.')
+      }
+      const accepted = await t.run(
+        `UPDATE orders SET status = 'accepted', stock_state = CASE WHEN stock_state = 'reserved' THEN 'committed' ELSE stock_state END, reserved_until = NULL WHERE id = ? AND status = 'new'`,
+        [orderId],
+      )
+      if (!accepted.changes) throw new ApiError(409, 'حالة الطلب اتغيرت — حدّث الصفحة وجرب تاني')
+      if (order.stockState === 'reserved') {
+        for (const item of items) {
+          await t.run('UPDATE products SET stock = MAX(stock - ?, 0), reserved = MAX(reserved - ?, 0) WHERE id = ?', [Number(item.quantity), Number(item.quantity), item.productId])
+        }
+      }
+      return { status: 'accepted', commissionCents: 0 }
+    }
+    const changed = await t.run(`UPDATE orders SET status = 'rejected', stock_state = 'released', cancel_reason = 'admin', reserved_until = NULL WHERE id = ? AND status = ?`, [orderId, order.status])
     if (!changed.changes) throw new ApiError(409, 'حالة الطلب اتغيرت — حدّث الصفحة وجرب تاني')
-    if (next === 'rejected') {
-      const items = await t.all<{ productId: string; quantity: number }>('SELECT product_id, quantity FROM order_items WHERE order_id = ?', [orderId])
-      for (const item of items) await t.run('UPDATE products SET stock = stock + ? WHERE id = ?', [Number(item.quantity), item.productId])
+    for (const item of items) {
+      // لسه محجوزة ← بنفكّ الحجز، ولو كانت اتخصمت فعلًا (طلب قديم) بنرجّعها للمخزون
+      if (order.stockState === 'reserved') await t.run('UPDATE products SET reserved = MAX(reserved - ?, 0) WHERE id = ?', [Number(item.quantity), item.productId])
+      else await t.run('UPDATE products SET stock = stock + ? WHERE id = ?', [Number(item.quantity), item.productId])
     }
     return { status: next, commissionCents: 0 }
   })
@@ -560,6 +643,24 @@ export async function updateOrderStatus(actor: SessionUser, orderId: string, act
     ? await sendOrderStatusWhatsApp({ customerName: order.customerName, customerPhone: order.customerPhone, code: orderId.slice(0, 8).toUpperCase() }, next)
     : false
   return { ...result, whatsappSent }
+}
+
+/** العميل بيلغي طلبه بنفسه قبل ما يتقبل — الكمية المحجوزة بترجع للمتجر فورًا */
+export async function cancelOrder(customer: SessionUser, orderId: string) {
+  const db = await getDb()
+  const order = await db.get<{ customerId: string; status: string; stockState: string }>('SELECT customer_id, status, stock_state FROM orders WHERE id = ?', [orderId])
+  if (!order || order.customerId !== customer.id) throw new ApiError(404, 'الطلب مش موجود')
+  if (order.status !== 'new') throw new ApiError(409, 'الطلب ده مش مفتوح — مينفعش يتلغي من هنا. كلّم المتجر.')
+  await tx(async (t) => {
+    const changed = await t.run(`UPDATE orders SET status = 'rejected', stock_state = 'released', cancel_reason = 'customer', reserved_until = NULL WHERE id = ? AND status = 'new'`, [orderId])
+    if (!changed.changes) throw new ApiError(409, 'حالة الطلب اتغيرت — حدّث الصفحة وجرب تاني')
+    const items = await t.all<{ productId: string; quantity: number }>('SELECT product_id, quantity FROM order_items WHERE order_id = ?', [orderId])
+    for (const item of items) {
+      if (order.stockState === 'reserved') await t.run('UPDATE products SET reserved = MAX(reserved - ?, 0) WHERE id = ?', [Number(item.quantity), item.productId])
+      else await t.run('UPDATE products SET stock = stock + ? WHERE id = ?', [Number(item.quantity), item.productId])
+    }
+  })
+  return { cancelled: true }
 }
 
 export async function verifyDelivery(customer: SessionUser, orderId: string, confirmed: unknown) {
@@ -591,6 +692,8 @@ export async function markAllNotificationsRead() {
 
 /** بيانات المتجر العامة (أقسام + منتجات + محافظات) */
 export async function getCatalog() {
+  // قبل ما نعرض المتاح، نرجّع حجوزات الطلبات اللي انتهت مدتها (lazy sweep)
+  await releaseExpiredReservations()
   const [categories, products, zones, settings] = await Promise.all([getCategories(), getPublicProducts(), getZones(), getPublicSettings()])
   return { categories, products, zones, settings }
 }
@@ -599,6 +702,7 @@ async function loadOrders(db: Db, scope: string, params: unknown[], hideCommissi
   const rows = await db.all(
     `SELECT o.id, o.status, o.customer_name, o.customer_phone, o.delivery_address, o.zone_name, o.notes,
        o.subtotal_cents, o.shipping_fee_cents, o.created_at, o.delivered_at, o.customer_verification,
+       o.reserved_until, o.stock_state, o.cancel_reason,
        v.store_name, v.name AS vendor_name
      FROM orders o JOIN users v ON v.id = o.vendor_id ${scope}
      ORDER BY o.created_at DESC LIMIT 200`,
@@ -627,6 +731,7 @@ async function loadOrders(db: Db, scope: string, params: unknown[], hideCommissi
 
 export async function getDashboard(user: SessionUser) {
   const db = await getDb()
+  await releaseExpiredReservations(db)
   const isOwner = user.role === 'owner'
   const isVendor = user.role === 'vendor'
   const permissions = isVendor ? await getVendorPermissions(user.id) : []

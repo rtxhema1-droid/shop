@@ -195,6 +195,7 @@ CREATE TABLE IF NOT EXISTS products (
   price_cents BIGINT NOT NULL CHECK (price_cents >= 0),
   old_price_cents BIGINT,
   stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
+  reserved INTEGER NOT NULL DEFAULT 0 CHECK (reserved >= 0),
   image_url TEXT,
   image_data TEXT,
   commission_percent DOUBLE PRECISION NOT NULL DEFAULT 0 CHECK (commission_percent >= 0 AND commission_percent <= 100),
@@ -219,6 +220,9 @@ CREATE TABLE IF NOT EXISTS orders (
   shipping_fee_cents BIGINT NOT NULL CHECK (shipping_fee_cents >= 0),
   created_at TEXT NOT NULL,
   delivered_at TEXT,
+  reserved_until TEXT,
+  stock_state TEXT NOT NULL DEFAULT 'committed',
+  cancel_reason TEXT,
   customer_verification TEXT NOT NULL DEFAULT 'pending' CHECK (customer_verification IN ('pending', 'confirmed', 'disputed'))
 );
 CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id, created_at);

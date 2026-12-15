@@ -9,11 +9,19 @@ import { useState } from 'react'
 import { useLang } from './i18n'
 
 export const orderCode = (id: string) => id.slice(0, 8).toUpperCase()
+/** وقت انتهاء الحجز بتوقيت القاهرة بصيغة ٥:٣٠ م */
+const holdClock = (iso: string) => {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' })
+}
 const customerWhatsApp = (phone: string) => `https://wa.me/2${phone.replace(/\D/g, '')}`
 
-function Steps({ status }: { status: Order['status'] }) {
+function Steps({ status, reason }: { status: Order['status']; reason?: Order['cancelReason'] }) {
   const { tr } = useLang()
-  if (status === 'rejected') return <div className="steps rejected"><span className="step on">{tr('الطلب اترفض', 'Order rejected')}</span></div>
+  if (status === 'rejected') {
+    const text = reason === 'expired' ? tr('الطلب اتلغى — انتهت مدة الحجز ورجع المخزون', 'Cancelled — the hold expired and the stock went back') : reason === 'customer' ? tr('إنت لغيت الطلب ورجع المخزون', 'You cancelled it, stock went back') : tr('الطلب اترفض', 'Order rejected')
+    return <div className="steps rejected"><span className="step on">{text}</span></div>
+  }
   const order = ['new', 'accepted', 'delivered']
   const index = order.indexOf(status)
   const labels = [tr('اتسجّل', 'Placed'), tr('اتقبل وبيتجهّز', 'Accepted'), tr('اتسلّم', 'Delivered')]
@@ -31,7 +39,7 @@ type Props = {
   mode: 'customer' | 'staff'
   canManage?: boolean
   busy?: boolean
-  onAction?: (id: string, action: 'accept' | 'reject' | 'deliver') => void
+  onAction?: (id: string, action: 'accept' | 'reject' | 'deliver' | 'cancel') => void
   onVerify?: (id: string, confirmed: boolean) => void
 }
 
@@ -49,7 +57,12 @@ export function OrderCard({ order, mode, canManage = false, busy = false, onActi
         </div>
         <StatusBadge status={order.status} />
       </header>
-      {!staff && <Steps status={order.status} />}
+      {!staff && <Steps status={order.status} reason={order.cancelReason} />}
+      {!staff && order.status === 'new' && order.stockState === 'reserved' && order.reservedUntil && (
+        <p className="hold-line">
+          {tr('الكمية محجوزة لحد الساعة', 'Reserved until')} {holdClock(order.reservedUntil)} — {tr('لو الطلب ماتأكدش قبل كده، الحجز بيتلغي والمخزون يرجع للمتجر.', 'if it is not confirmed by then, the hold is released back to the store.')}
+        </p>
+      )}
       <ul className="order-items">
         {order.items.map((item) => (
           <li key={`${order.id}-${item.productId}`}>
@@ -100,6 +113,9 @@ export function OrderCard({ order, mode, canManage = false, busy = false, onActi
             <button className="btn btn-outline" type="button" onClick={() => onVerify?.(order.id, false)}>{tr('لسه مستلمتش', 'Not yet')}</button>
           </>
         )}
+        {!staff && order.status === 'new' && (
+          <button className="btn btn-outline" type="button" disabled={busy} onClick={() => onAction?.(order.id, 'cancel')}><X /> {tr('إلغاء الطلب', 'Cancel order')}</button>
+        )}
         {!staff && (
           <a className="btn btn-wa" href={whatsappLink(`أهلاً ${STORE_NAME}، بخصوص طلبي رقم ${orderCode(order.id)}`)} target="_blank" rel="noopener noreferrer"><MessageCircle /> {tr('اسأل عن الطلب', 'Ask about this order')}</a>
         )}
@@ -141,9 +157,15 @@ export function useOrderActions(reload: () => Promise<void>) {
   const { tr } = useLang()
   const { notify } = useShop()
   const [busyId, setBusyId] = useState('')
-  async function act(id: string, action: 'accept' | 'reject' | 'deliver') {
+  async function act(id: string, action: 'accept' | 'reject' | 'deliver' | 'cancel') {
     setBusyId(id)
     try {
+      if (action === 'cancel') {
+        await api(`orders/${id}/cancel`, 'POST')
+        await reload()
+        notify(tr('الطلب اتلغى والمخزون رجع للمتجر.', 'Order cancelled, stock went back.'))
+        return
+      }
       await api(`orders/${id}/status`, 'PATCH', { action })
       await reload()
       notify(action === 'deliver' ? tr('تم تأكيد التسليم وإضافة العمولة', 'Delivery confirmed, commission added') : action === 'accept' ? tr('الطلب اتقبل', 'Order accepted') : tr('الطلب اترفض والمخزون رجع.', 'Order rejected, stock restored.'))

@@ -16,6 +16,10 @@ export type Product = {
   priceCents: number
   oldPriceCents: number | null
   stock: number
+  /** المخزون الحقيقي قبل خصم الكميات المحجوزة مؤقتًا (للوحة بس) */
+  physicalStock?: number
+  /** كمية محجوزة مؤقتًا في طلبات مفتوحة */
+  reserved?: number
   categoryId: string | null
   imageUrl: string | null
   vendorId: string
@@ -37,6 +41,10 @@ export type OrderItem = { productId: string; name: string; quantity: number; uni
 export type Order = {
   id: string
   status: 'new' | 'accepted' | 'rejected' | 'delivered'
+  /** reserved = لسه محجوز | committed = اتخصم من المخزون | released = اتلغى ورجع */
+  stockState?: 'reserved' | 'committed' | 'released'
+  reservedUntil?: string | null
+  cancelReason?: 'expired' | 'customer' | 'admin' | null
   customerName: string
   customerPhone: string
   deliveryAddress: string
