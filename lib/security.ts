@@ -27,3 +27,15 @@ const DUMMY_HASH = hashPassword(randomBytes(12).toString('hex'))
 export function burnVerify(password: string) {
   verifyPassword(password, DUMMY_HASH)
 }
+
+/**
+ * كلمات سر ضعيفة/قديمة عايزين ننبّه المالك لو حسابه لسه عليها (زي كلمة السر الافتراضية القديمة).
+ * بتتحدد من متغيّر بيئة OWNER_WEAK_PASSWORDS مفصولة بفاصلة — ومش مكتوبة في الكود أبداً،
+ * لأن الريبو عام وأي كلمة سر مكتوبة فيه بتبقى مرشّح جاهز لأي حد يقرا الكود.
+ */
+export function weakPasswordCandidates() {
+  return (process.env.OWNER_WEAK_PASSWORDS || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
